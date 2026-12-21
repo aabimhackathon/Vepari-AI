@@ -1,0 +1,17 @@
+{
+  "name": "VEPARI AI — Your AI Co-Founder",
+  "short_name": "VEPARI AI",
+  "description": "AI-powered Business Operating System and Business Growth Network for Indian entrepreneurs.",
+  "start_url": "/",
+  "display": "standalone",
+  "background_color": "#FAF7F2",
+  "theme_color": "#3B2F2A",
+  "icons": [
+    {
+      "src": "/assets/aistudio/App_Icon_67ec17c2.png",
+      "sizes": "1254x1254",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

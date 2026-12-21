@@ -1,0 +1,6 @@
+{
+  "name": "VEPARI AI",
+  "description": "VEPARI AI — Your AI Co-Founder: Multilingual Business Operating System for Indian Entrepreneurs & MSMEs",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

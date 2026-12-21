@@ -1,0 +1,14 @@
+[project]
+name = "vepari-ai-ml"
+version = "0.1.0"
+description = "VEPARI AI — Python 3.12 Sandboxed Document OCR, Speech ASR, and Tabular ML Service (Phase 7/8/10 skeleton)"
+requires-python = ">=3.12,<3.13"
+
+# Approved MIT / Apache-2.0 stack planned for PoC & Phases 7-10:
+# - fastapi, uvicorn (MIT / BSD-3)
+# - docling (MIT, pypdfium2 Apache-2.0/BSD-3)
+# - rapidocr-onnxruntime / paddleocr (Apache-2.0) — benchmarked in 2-week PoC
+# - faster-whisper, silero-vad (MIT) — benchmarked in 2-week PoC
+# - lightgbm, scikit-learn (MIT / BSD-3)
+# STRICTLY BANNED: PyMuPDF/fitz (AGPL-3.0), Surya (OpenRAIL-M), experimental RapidOCR lite (OpenRAIL-M)
+dependencies = []

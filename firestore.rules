@@ -1,0 +1,975 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Primitive Helpers
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEnquiryId(id) {
+      return id is string && id.size() >= 14 && id.size() <= 32 && id.matches('^VEP-ENQ-\\d{4}-[A-Z0-9]{6}$');
+    }
+
+    function isValidDateString(val) {
+      return val is string && val.size() == 10 && val.matches('^\\d{4}-\\d{2}-\\d{2}$');
+    }
+
+    function isValidAccountCode(val) {
+      return val is string && val.size() >= 2 && val.size() <= 32 && val.matches('^[A-Z0-9_\\-]+$');
+    }
+
+    function isValidSerial(val) {
+      return val is string && val.size() >= 1 && val.size() <= 16 && val.matches('^[A-Za-z0-9/-]{1,16}$');
+    }
+
+    function isValidSha256(val) {
+      return val is string && val.size() == 64 && val.matches('^[a-f0-9]{64}$');
+    }
+
+    function isValidSlug(val) {
+      return val is string && val.size() >= 2 && val.size() <= 140 && val.matches('^[a-z0-9]+(?:-[a-z0-9]+)*$');
+    }
+
+    function isValidHttpsUrl(val) {
+      return val is string && val.size() >= 8 && val.size() <= 500 && val.matches('^https://.+');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isOwner(userId) {
+      return isSignedIn() && request.auth.uid == userId;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && exists(/databases/$(database)/documents/admins/$(request.auth.uid));
+    }
+
+    function isAdminRole(allowedRoles) {
+      return isAdmin()
+        && get(/databases/$(database)/documents/admins/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isUserNotSuspended(userId) {
+      return exists(/databases/$(database)/documents/users/$(userId))
+        && get(/databases/$(database)/documents/users/$(userId)).data.accountStatus != 'SUSPENDED';
+    }
+
+    function isActiveBusinessMember(businessId) {
+      return isVerifiedUser()
+        && isValidId(businessId)
+        && exists(/databases/$(database)/documents/businesses/$(businessId))
+        && exists(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid))
+        && get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    function isBusinessOperational(businessId) {
+      return exists(/databases/$(database)/documents/businesses/$(businessId))
+        && get(/databases/$(database)/documents/businesses/$(businessId)).data.lifecycleStage != 'PAUSED_CLOSED';
+    }
+
+    function hasBusinessRole(businessId, allowedRoles) {
+      return isActiveBusinessMember(businessId)
+        && get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role in allowedRoles;
+    }
+
+    function isFiscalPeriodOpen(businessId) {
+      return !exists(/databases/$(database)/documents/businesses/$(businessId)/settings/fiscal_default)
+        || get(/databases/$(database)/documents/businesses/$(businessId)/settings/fiscal_default).data.periodStatus == 'OPEN';
+    }
+
+    // 3. Entity Validation Blueprints (synchronized with firebase-blueprint.json)
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'accountStatus', 'preferredLanguage', 'themePreference', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'displayName', 'photoURL', 'accountStatus', 'preferredLanguage', 'themePreference', 'createdAt', 'updatedAt', 'lastLoginAt'])
+        && isValidId(data.uid)
+        && data.uid == userId
+        && (!('email' in data) || (data.email is string && data.email.size() >= 5 && data.email.size() <= 180 && data.email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')))
+        && (!('displayName' in data) || (data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 100))
+        && (!('photoURL' in data) || isValidHttpsUrl(data.photoURL))
+        && data.accountStatus is string
+        && data.accountStatus in ['ACTIVE', 'SUSPENDED', 'PENDING_DELETION']
+        && data.preferredLanguage is string
+        && data.preferredLanguage.size() >= 2
+        && data.preferredLanguage.size() <= 12
+        && data.preferredLanguage.matches('^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$')
+        && data.themePreference is string
+        && data.themePreference in ['light', 'dark', 'system']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp
+        && (!('lastLoginAt' in data) || data.lastLoginAt is timestamp);
+    }
+
+    function isValidUserPreferences(data, userId) {
+      return data.keys().hasAll(['ownerId', 'inAppUpdatesEnabled', 'productNewsOptIn', 'securityAlertsEnabled', 'localeCode', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'inAppUpdatesEnabled', 'productNewsOptIn', 'securityAlertsEnabled', 'localeCode', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.inAppUpdatesEnabled is bool
+        && data.productNewsOptIn is bool
+        && data.securityAlertsEnabled is bool
+        && data.localeCode is string
+        && data.localeCode.size() >= 2
+        && data.localeCode.size() <= 12
+        && data.localeCode.matches('^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$')
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidUserDevice(data, userId, deviceId) {
+      return data.keys().hasAll(['ownerId', 'deviceKey', 'platform', 'tokenHash', 'isActive', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'deviceKey', 'platform', 'tokenHash', 'appVersion', 'isActive', 'updatedAt'])
+        && isValidId(data.ownerId)
+        && data.ownerId == userId
+        && data.deviceKey is string
+        && data.deviceKey.size() >= 4
+        && data.deviceKey.size() <= 128
+        && data.deviceKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.deviceKey == deviceId
+        && data.platform is string
+        && data.platform in ['WEB', 'ANDROID', 'IOS']
+        && isValidSha256(data.tokenHash)
+        && (!('appVersion' in data) || (data.appVersion is string && data.appVersion.size() >= 1 && data.appVersion.size() <= 32))
+        && data.isActive is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusiness(data, businessId) {
+      return data.keys().hasAll(['id', 'ownerUid', 'legalName', 'entityType', 'lifecycleStage', 'baseCurrency', 'fiscalStartMonth', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'ownerUid', 'legalName', 'entityType', 'lifecycleStage', 'baseCurrency', 'fiscalStartMonth', 'createdAt', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == businessId
+        && isValidId(data.ownerUid)
+        && data.legalName is string
+        && data.legalName.size() >= 2
+        && data.legalName.size() <= 200
+        && data.entityType in ['INFORMAL_VENTURE', 'SOLE_PROPRIETORSHIP', 'HUF', 'PARTNERSHIP_FIRM', 'LLP', 'OPC', 'PRIVATE_LIMITED', 'PUBLIC_LIMITED', 'SECTION_8_NPO', 'PRODUCER_COMPANY', 'STATE_COOPERATIVE', 'MULTI_STATE_COOPERATIVE', 'TRUST_OR_SOCIETY']
+        && data.lifecycleStage in ['EXPLORING', 'ESTABLISHING', 'OPERATING', 'PAUSED_CLOSED']
+        && data.baseCurrency == 'INR'
+        && data.fiscalStartMonth is int
+        && data.fiscalStartMonth >= 1
+        && data.fiscalStartMonth <= 12
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessMember(data, businessId, memberId) {
+      return data.keys().hasAll(['uid', 'businessId', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'businessId', 'role', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == memberId
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.role in ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF', 'MENTOR', 'INVESTOR', 'SUPPORT_AGENT']
+        && data.status in ['ACTIVE', 'REVOKED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessMemoryProfile(data, businessId) {
+      return data.keys().hasAll(['businessId', 'udyamStatus', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'udyamStatus', 'sector', 'city', 'stateCode', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.udyamStatus in ['API_KYB_VERIFIED', 'CERT_UPLOADED_REVIEWED', 'SELF_DECLARED']
+        && (!('sector' in data) || (data.sector is string && data.sector.size() >= 2 && data.sector.size() <= 120))
+        && (!('city' in data) || (data.city is string && data.city.size() >= 2 && data.city.size() <= 100))
+        && (!('stateCode' in data) || (data.stateCode is string && data.stateCode.size() == 2 && data.stateCode.matches('^[0-9]{2}$')))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessCounterparty(data, businessId, expectedKind) {
+      return data.keys().hasAll(['businessId', 'kind', 'name', 'creditLimitPaise', 'outstandingPaise', 'isActive', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'kind', 'name', 'creditLimitPaise', 'outstandingPaise', 'paymentTermsDays', 'isActive', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.kind == expectedKind
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 160
+        && data.creditLimitPaise is int
+        && data.creditLimitPaise >= 0
+        && data.outstandingPaise is int
+        && data.outstandingPaise >= 0
+        && (!('paymentTermsDays' in data) || (data.paymentTermsDays is int && data.paymentTermsDays >= 0))
+        && data.isActive is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerAccount(data, businessId, accountId) {
+      return data.keys().hasAll(['businessId', 'code', 'name', 'group', 'openingBalancePaise', 'currentBalancePaise', 'isActive', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'code', 'name', 'group', 'openingBalancePaise', 'currentBalancePaise', 'lastTransactionId', 'isActive', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && isValidAccountCode(data.code)
+        && data.code == accountId
+        && data.name is string
+        && data.name.size() >= 2
+        && data.name.size() <= 120
+        && data.group in ['ASSET', 'LIABILITY', 'EQUITY', 'INCOME', 'EXPENSE']
+        && data.openingBalancePaise is int
+        && data.currentBalancePaise is int
+        && (!('lastTransactionId' in data) || isValidId(data.lastTransactionId))
+        && data.isActive is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAccountingTransaction(data, businessId) {
+      return data.keys().hasAll(['businessId', 'referenceNo', 'idempotencyKey', 'fiscalYear', 'entryDate', 'narration', 'totalDebitPaise', 'totalCreditPaise', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'referenceNo', 'idempotencyKey', 'fiscalYear', 'entryDate', 'narration', 'totalDebitPaise', 'totalCreditPaise', 'status', 'createdBy', 'createdAt', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && isValidSerial(data.referenceNo)
+        && data.idempotencyKey is string
+        && data.idempotencyKey.size() >= 8
+        && data.idempotencyKey.size() <= 80
+        && data.idempotencyKey.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.fiscalYear is string
+        && data.fiscalYear.size() >= 4
+        && data.fiscalYear.size() <= 16
+        && isValidDateString(data.entryDate)
+        && data.narration is string
+        && data.narration.size() >= 3
+        && data.narration.size() <= 300
+        && data.totalDebitPaise is int
+        && data.totalDebitPaise > 0
+        && data.totalCreditPaise is int
+        && data.totalCreditPaise == data.totalDebitPaise
+        && data.status in ['DRAFT', 'POSTED', 'CANCELLED', 'REVERSED']
+        && isValidId(data.createdBy)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidLedgerEntry(data, businessId) {
+      return data.keys().hasAll(['businessId', 'transactionId', 'accountCode', 'debitPaise', 'creditPaise', 'entryDate', 'createdAt'])
+        && data.keys().hasOnly(['businessId', 'transactionId', 'accountCode', 'debitPaise', 'creditPaise', 'entryDate', 'createdAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && isValidId(data.transactionId)
+        && isValidAccountCode(data.accountCode)
+        && data.debitPaise is int
+        && data.creditPaise is int
+        && ((data.debitPaise > 0 && data.creditPaise == 0) || (data.creditPaise > 0 && data.debitPaise == 0))
+        && isValidDateString(data.entryDate)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidFinancialDoc(data, businessId) {
+      return data.keys().hasAll(['businessId', 'docNo', 'counterpartyName', 'amountPaise', 'status', 'issueDate', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'docNo', 'counterpartyName', 'amountPaise', 'taxPaise', 'status', 'issueDate', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && isValidSerial(data.docNo)
+        && data.counterpartyName is string
+        && data.counterpartyName.size() >= 2
+        && data.counterpartyName.size() <= 160
+        && data.amountPaise is int
+        && data.amountPaise >= 0
+        && (!('taxPaise' in data) || (data.taxPaise is int && data.taxPaise >= 0))
+        && data.status in ['DRAFT', 'ISSUED', 'PAID', 'CANCELLED']
+        && isValidDateString(data.issueDate)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCreditRecord(data, businessId) {
+      return data.keys().hasAll(['businessId', 'direction', 'counterpartyName', 'principalPaise', 'outstandingPaise', 'dueDate', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'direction', 'counterpartyName', 'principalPaise', 'outstandingPaise', 'dueDate', 'status', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.direction in ['RECEIVABLE', 'PAYABLE']
+        && data.counterpartyName is string
+        && data.counterpartyName.size() >= 2
+        && data.counterpartyName.size() <= 160
+        && data.principalPaise is int
+        && data.principalPaise >= 0
+        && data.outstandingPaise is int
+        && data.outstandingPaise >= 0
+        && data.outstandingPaise <= data.principalPaise
+        && isValidDateString(data.dueDate)
+        && data.status in ['OPEN', 'OVERDUE', 'SETTLED']
+        && (data.status != 'SETTLED' || data.outstandingPaise == 0)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessDocumentRef(data, businessId) {
+      return data.keys().hasAll(['businessId', 'title', 'category', 'createdAt'])
+        && data.keys().hasOnly(['businessId', 'title', 'category', 'createdAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.title is string
+        && data.title.size() >= 2
+        && data.title.size() <= 160
+        && data.category in ['COMPLIANCE', 'INVOICE', 'AGREEMENT', 'OTHER']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidActivityLog(data, businessId) {
+      return data.keys().hasAll(['businessId', 'actorUid', 'action', 'entityType', 'entityId', 'payloadHash', 'createdAt'])
+        && data.keys().hasOnly(['businessId', 'actorUid', 'action', 'entityType', 'entityId', 'payloadHash', 'createdAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && isValidId(data.actorUid)
+        && data.action is string
+        && data.action.size() >= 2
+        && data.action.size() <= 64
+        && data.entityType is string
+        && data.entityType.size() >= 2
+        && data.entityType.size() <= 64
+        && data.entityId is string
+        && data.entityId.size() >= 1
+        && data.entityId.size() <= 128
+        && isValidSha256(data.payloadHash)
+        && data.createdAt is timestamp;
+    }
+
+    function isValidBusinessSetting(data, businessId) {
+      return data.keys().hasAll(['businessId', 'fiscalYearCode', 'periodStatus', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'fiscalYearCode', 'periodStatus', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && data.fiscalYearCode is string
+        && data.fiscalYearCode.size() >= 4
+        && data.fiscalYearCode.size() <= 16
+        && data.periodStatus in ['OPEN', 'SOFT_LOCKED', 'HARD_LOCKED']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicAnnouncement(data) {
+      return data.keys().hasAll(['slug', 'title', 'summary', 'body', 'category', 'status', 'published', 'seoTitle', 'seoDescription', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'title', 'summary', 'body', 'category', 'status', 'published', 'authorAttribution', 'coverImageUrl', 'coverImageAlt', 'seoTitle', 'seoDescription', 'publishedAt', 'updatedAt'])
+        && isValidSlug(data.slug)
+        && data.title is string
+        && data.title.size() >= 3
+        && data.title.size() <= 200
+        && data.summary is string
+        && data.summary.size() >= 10
+        && data.summary.size() <= 500
+        && data.body is string
+        && data.body.size() >= 20
+        && data.body.size() <= 40000
+        && data.category in ['ANNOUNCEMENTS', 'PRODUCT_UPDATES', 'EVENTS', 'MEDIA']
+        && data.status in ['DRAFT', 'IN_REVIEW', 'PUBLISHED', 'ARCHIVED']
+        && data.published is bool
+        && (data.published == (data.status == 'PUBLISHED'))
+        && (!('authorAttribution' in data) || (data.authorAttribution is string && data.authorAttribution.size() >= 1 && data.authorAttribution.size() <= 160))
+        && (!('coverImageUrl' in data) || isValidHttpsUrl(data.coverImageUrl))
+        && (!('coverImageAlt' in data) || (data.coverImageAlt is string && data.coverImageAlt.size() >= 3 && data.coverImageAlt.size() <= 240))
+        && data.seoTitle is string
+        && data.seoTitle.size() >= 5
+        && data.seoTitle.size() <= 120
+        && data.seoDescription is string
+        && data.seoDescription.size() >= 20
+        && data.seoDescription.size() <= 300
+        && (!('publishedAt' in data) || data.publishedAt is timestamp)
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicResource(data) {
+      return data.keys().hasAll(['slug', 'title', 'category', 'summary', 'body', 'version', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['slug', 'title', 'category', 'summary', 'body', 'version', 'status', 'documentFormat', 'documentUrl', 'updatedAt'])
+        && isValidSlug(data.slug)
+        && data.title is string
+        && data.title.size() >= 3
+        && data.title.size() <= 200
+        && data.category in ['BUSINESS_GUIDES', 'KNOWLEDGE_CENTRE', 'ENTREPRENEURSHIP', 'FINANCE_AND_ACCOUNTING', 'BANKING_AND_CREDIT', 'GOVERNMENT_SCHEMES', 'COMPLIANCE', 'TEMPLATES']
+        && data.summary is string
+        && data.summary.size() >= 10
+        && data.summary.size() <= 500
+        && data.body is string
+        && data.body.size() >= 20
+        && data.body.size() <= 40000
+        && data.version is string
+        && data.version.size() >= 5
+        && data.version.size() <= 24
+        && data.version.matches('^\\d+\\.\\d+\\.\\d+$')
+        && data.status in ['DRAFT', 'IN_REVIEW', 'PUBLISHED', 'ARCHIVED']
+        && (!('documentFormat' in data) || (data.documentFormat is string && data.documentFormat.size() >= 2 && data.documentFormat.size() <= 64))
+        && (!('documentUrl' in data) || isValidHttpsUrl(data.documentUrl))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicEnquiry(data, enquiryId) {
+      return data.keys().hasAll(['referenceCode', 'channel', 'topic', 'senderName', 'senderEmail', 'message', 'consentGiven', 'consentVersion', 'dedupeHash', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['referenceCode', 'channel', 'topic', 'senderName', 'senderEmail', 'message', 'consentGiven', 'consentVersion', 'dedupeHash', 'status', 'createdAt', 'updatedAt'])
+        && isValidEnquiryId(data.referenceCode)
+        && data.referenceCode == enquiryId
+        && data.channel in ['GENERAL', 'PARTNERSHIPS', 'MEDIA', 'SUPPORT']
+        && data.topic is string
+        && data.topic.size() >= 2
+        && data.topic.size() <= 120
+        && data.senderName is string
+        && data.senderName.size() >= 2
+        && data.senderName.size() <= 120
+        && data.senderEmail is string
+        && data.senderEmail.size() >= 5
+        && data.senderEmail.size() <= 180
+        && data.senderEmail.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.message is string
+        && data.message.size() >= 15
+        && data.message.size() <= 2000
+        && data.consentGiven is bool
+        && data.consentVersion is string
+        && data.consentVersion.size() >= 2
+        && data.consentVersion.size() <= 32
+        && isValidSha256(data.dedupeHash)
+        && data.status in ['NEW', 'REVIEWED', 'RESPONDED', 'ARCHIVED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidSystemConfiguration(data) {
+      return data.keys().hasAll(['key', 'publicUpdatesFeedEnabled', 'enquiriesIntakeEnabled', 'updatedAt'])
+        && data.keys().hasOnly(['key', 'publicUpdatesFeedEnabled', 'enquiriesIntakeEnabled', 'updatedAt'])
+        && data.key is string
+        && data.key.size() >= 2
+        && data.key.size() <= 80
+        && data.key.matches('^[a-zA-Z0-9_\\-]+$')
+        && data.publicUpdatesFeedEnabled is bool
+        && data.enquiriesIntakeEnabled is bool
+        && data.updatedAt is timestamp;
+    }
+
+    // 4. Connection Probe (startup health check only; read-only single doc)
+    match /test/{docId} {
+      allow get: if isValidId(docId) && docId == 'connection';
+      allow list, create, update, delete: if false;
+    }
+
+    // 5. Admin Markers (console-managed only; zero client writes)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, create, update, delete: if false;
+    }
+
+    // 6. Public Announcements CMS (published-only public reads; role-gated editorial writes)
+    match /publicAnnouncements/{announcementId} {
+      allow get: if isValidId(announcementId)
+        && ((existing().status == 'PUBLISHED' && existing().published == true)
+          || isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR']));
+      allow list: if (existing().status == 'PUBLISHED' && existing().published == true)
+        || isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR']);
+      allow create: if isValidId(announcementId)
+        && isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR'])
+        && isValidPublicAnnouncement(incoming())
+        && incoming().status == 'DRAFT'
+        && incoming().published == false
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(announcementId)
+        && isValidPublicAnnouncement(incoming())
+        && incoming().updatedAt == request.time
+        && (existing().status != 'PUBLISHED' || incoming().slug == existing().slug)
+        && (incoming().status != 'PUBLISHED' || (('publishedAt' in incoming()) && incoming().publishedAt is timestamp))
+        && (
+          isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER'])
+          || (isAdminRole(['CONTENT_EDITOR'])
+            && existing().status in ['DRAFT', 'IN_REVIEW']
+            && incoming().status in ['DRAFT', 'IN_REVIEW']
+            && incoming().published == false)
+        );
+      allow delete: if isValidId(announcementId) && isAdminRole(['SUPER_ADMIN']);
+    }
+
+    // 7. Public Resources Library (published-only public reads; role-gated editorial writes)
+    match /publicResources/{resourceId} {
+      allow get: if isValidId(resourceId)
+        && (existing().status == 'PUBLISHED'
+          || isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR']));
+      allow list: if existing().status == 'PUBLISHED'
+        || isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR']);
+      allow create: if isValidId(resourceId)
+        && isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR'])
+        && isValidPublicResource(incoming())
+        && incoming().status == 'DRAFT'
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(resourceId)
+        && isValidPublicResource(incoming())
+        && incoming().updatedAt == request.time
+        && (existing().status != 'PUBLISHED' || incoming().slug == existing().slug)
+        && (
+          isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER'])
+          || (isAdminRole(['CONTENT_EDITOR'])
+            && existing().status in ['DRAFT', 'IN_REVIEW']
+            && incoming().status in ['DRAFT', 'IN_REVIEW'])
+        );
+      allow delete: if isValidId(resourceId) && isAdminRole(['SUPER_ADMIN']);
+    }
+
+    // 8. Public Enquiries Intake (write-once public create; admin-only reads & status triage)
+    match /publicEnquiries/{enquiryId} {
+      allow get: if isValidEnquiryId(enquiryId) && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow list: if isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidEnquiryId(enquiryId)
+        && isValidPublicEnquiry(incoming(), enquiryId)
+        && incoming().consentGiven == true
+        && incoming().status == 'NEW'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidEnquiryId(enquiryId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidPublicEnquiry(incoming(), enquiryId)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidEnquiryId(enquiryId) && isAdminRole(['SUPER_ADMIN']);
+    }
+
+    // 9. System Configuration (public reads restricted to public_features only)
+    match /systemConfiguration/{documentId} {
+      allow get: if isValidId(documentId) && (documentId == 'public_features' || isAdmin());
+      allow list: if false;
+      allow create, update: if isValidId(documentId)
+        && isAdminRole(['SUPER_ADMIN'])
+        && isValidSystemConfiguration(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(documentId) && isAdminRole(['SUPER_ADMIN']);
+    }
+
+    // 10. Owner-Only User Profiles + Master-Gated Preferences & Devices
+    match /users/{userId} {
+      allow get: if isValidId(userId) && (isOwner(userId) || isAdminRole(['SUPER_ADMIN']));
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && isOwner(userId)
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().accountStatus == 'ACTIVE'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (isAdminRole(['SUPER_ADMIN']) && incoming().diff(existing()).affectedKeys().hasOnly(['accountStatus', 'displayName', 'preferredLanguage', 'themePreference', 'updatedAt']))
+          || (isOwner(userId)
+            && existing().accountStatus != 'SUSPENDED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'preferredLanguage', 'themePreference', 'lastLoginAt', 'updatedAt']))
+        );
+      allow delete: if isValidId(userId)
+        && ((isVerifiedUser() && isOwner(userId) && existing().accountStatus != 'SUSPENDED')
+          || isAdminRole(['SUPER_ADMIN']));
+
+      match /preferences/{prefId} {
+        allow get: if isValidId(userId)
+          && isValidId(prefId)
+          && (isOwner(userId) || isAdminRole(['SUPER_ADMIN']))
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow create: if isValidId(userId)
+          && isValidId(prefId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isUserNotSuspended(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(prefId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isUserNotSuspended(userId)
+          && isValidUserPreferences(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['inAppUpdatesEnabled', 'productNewsOptIn', 'securityAlertsEnabled', 'localeCode', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId)
+          && isValidId(prefId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isUserNotSuspended(userId);
+      }
+
+      match /devices/{deviceId} {
+        allow get: if isValidId(userId)
+          && isValidId(deviceId)
+          && isOwner(userId)
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow list: if isOwner(userId)
+          && existing().ownerId == request.auth.uid
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow create: if isValidId(userId)
+          && isValidId(deviceId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isUserNotSuspended(userId)
+          && isValidUserDevice(incoming(), userId, deviceId)
+          && incoming().ownerId == request.auth.uid
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(userId)
+          && isValidId(deviceId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isUserNotSuspended(userId)
+          && isValidUserDevice(incoming(), userId, deviceId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().deviceKey == existing().deviceKey
+          && incoming().diff(existing()).affectedKeys().hasOnly(['platform', 'tokenHash', 'appVersion', 'isActive', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(userId)
+          && isValidId(deviceId)
+          && isVerifiedUser()
+          && isOwner(userId)
+          && isUserNotSuspended(userId);
+      }
+    }
+
+    // 11. Multi-Tenant Businesses & 14 Master-Gated Subcollections
+    match /businesses/{businessId} {
+      allow get: if isValidId(businessId) && isActiveBusinessMember(businessId);
+      allow list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if isValidId(businessId)
+        && isVerifiedUser()
+        && isValidBusiness(incoming(), businessId)
+        && incoming().ownerUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time
+        && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role == 'OWNER'
+        && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE';
+      allow update: if isValidId(businessId)
+        && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER'])
+        && isValidBusiness(incoming(), businessId)
+        && incoming().id == existing().id
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'entityType', 'lifecycleStage', 'fiscalStartMonth', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /members/{memberId} {
+        allow get: if isValidId(businessId)
+          && isValidId(memberId)
+          && (isOwner(memberId) || isActiveBusinessMember(businessId));
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(memberId)
+          && isVerifiedUser()
+          && isValidBusinessMember(incoming(), businessId, memberId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (
+            (isOwner(memberId)
+              && incoming().role == 'OWNER'
+              && incoming().status == 'ACTIVE'
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid)
+            || hasBusinessRole(businessId, ['OWNER'])
+          );
+        allow update: if isValidId(businessId)
+          && isValidId(memberId)
+          && hasBusinessRole(businessId, ['OWNER'])
+          && isValidBusinessMember(incoming(), businessId, memberId)
+          && incoming().uid == existing().uid
+          && incoming().businessId == existing().businessId
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(businessId)
+          && isValidId(memberId)
+          && hasBusinessRole(businessId, ['OWNER'])
+          && request.auth.uid != memberId;
+      }
+
+      match /profile/{docId} {
+        allow get: if isValidId(businessId) && isValidId(docId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create, update: if isValidId(businessId)
+          && isValidId(docId)
+          && isVerifiedUser()
+          && (hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER'])
+            || (existsAfter(/databases/$(database)/documents/businesses/$(businessId))
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE'))
+          && isValidBusinessMemoryProfile(incoming(), businessId)
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      match /customers/{customerId} {
+        allow get: if isValidId(businessId) && isValidId(customerId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create, update: if isValidId(businessId)
+          && isValidId(customerId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'SALES_STAFF'])
+          && isBusinessOperational(businessId)
+          && isValidBusinessCounterparty(incoming(), businessId, 'CUSTOMER')
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(businessId) && isValidId(customerId) && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER']);
+      }
+
+      match /suppliers/{supplierId} {
+        allow get: if isValidId(businessId) && isValidId(supplierId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create, update: if isValidId(businessId)
+          && isValidId(supplierId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'INVENTORY_OPS'])
+          && isBusinessOperational(businessId)
+          && isValidBusinessCounterparty(incoming(), businessId, 'SUPPLIER')
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(businessId) && isValidId(supplierId) && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER']);
+      }
+
+      match /accounts/{accountId} {
+        allow get: if isValidId(businessId) && isValidId(accountId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(accountId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isFiscalPeriodOpen(businessId)
+          && isValidLedgerAccount(incoming(), businessId, accountId)
+          && incoming().currentBalancePaise == incoming().openingBalancePaise
+          && !('lastTransactionId' in incoming())
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId)
+          && isValidId(accountId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isValidLedgerAccount(incoming(), businessId, accountId)
+          && incoming().businessId == existing().businessId
+          && incoming().code == existing().code
+          && incoming().group == existing().group
+          && incoming().openingBalancePaise == existing().openingBalancePaise
+          && incoming().updatedAt == request.time
+          && (
+            incoming().diff(existing()).affectedKeys().hasOnly(['name', 'isActive', 'updatedAt'])
+            || (incoming().diff(existing()).affectedKeys().hasOnly(['currentBalancePaise', 'lastTransactionId', 'updatedAt'])
+              && isFiscalPeriodOpen(businessId)
+              && ('lastTransactionId' in incoming())
+              && (!('lastTransactionId' in existing()) || incoming().lastTransactionId != existing().lastTransactionId)
+              && existsAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().lastTransactionId))
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().lastTransactionId)).data.status == 'POSTED'
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().lastTransactionId)).data.updatedAt == request.time
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().lastTransactionId)).data.totalDebitPaise > 0
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().lastTransactionId)).data.totalCreditPaise == getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().lastTransactionId)).data.totalDebitPaise
+              && existsAfter(/databases/$(database)/documents/businesses/$(businessId)/ledgerEntries/$(incoming().lastTransactionId + '_0'))
+              && existsAfter(/databases/$(database)/documents/businesses/$(businessId)/ledgerEntries/$(incoming().lastTransactionId + '_1')))
+          );
+        allow delete: if false;
+      }
+
+      match /transactions/{transactionId} {
+        allow get: if isValidId(businessId) && isValidId(transactionId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(transactionId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isFiscalPeriodOpen(businessId)
+          && isValidAccountingTransaction(incoming(), businessId)
+          && incoming().createdBy == request.auth.uid
+          && incoming().status in ['DRAFT', 'POSTED']
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId)
+          && isValidId(transactionId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isFiscalPeriodOpen(businessId)
+          && isValidAccountingTransaction(incoming(), businessId)
+          && incoming().createdBy == existing().createdBy
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            (existing().status == 'DRAFT'
+              && incoming().status in ['DRAFT', 'POSTED']
+              && incoming().referenceNo == existing().referenceNo
+              && incoming().idempotencyKey == existing().idempotencyKey)
+            || (existing().status == 'DRAFT'
+              && incoming().status == 'CANCELLED'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'narration', 'updatedAt']))
+            || (existing().status == 'POSTED'
+              && incoming().status == 'REVERSED'
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      match /ledgerEntries/{entryId} {
+        allow get: if isValidId(businessId) && isValidId(entryId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(entryId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isFiscalPeriodOpen(businessId)
+          && isValidLedgerEntry(incoming(), businessId)
+          && existsAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().transactionId))
+          && getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().transactionId)).data.updatedAt == request.time
+          && getAfter(/databases/$(database)/documents/businesses/$(businessId)/transactions/$(incoming().transactionId)).data.entryDate == incoming().entryDate
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /invoices/{invoiceId} {
+        allow get: if isValidId(businessId) && isValidId(invoiceId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(invoiceId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'SALES_STAFF'])
+          && isBusinessOperational(businessId)
+          && isFiscalPeriodOpen(businessId)
+          && isValidFinancialDoc(incoming(), businessId)
+          && incoming().status in ['DRAFT', 'ISSUED']
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId)
+          && isValidId(invoiceId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'SALES_STAFF'])
+          && isBusinessOperational(businessId)
+          && isValidFinancialDoc(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().updatedAt == request.time
+          && (
+            (existing().status == 'DRAFT'
+              && incoming().status in ['DRAFT', 'ISSUED', 'CANCELLED']
+              && (incoming().status != 'ISSUED' || isFiscalPeriodOpen(businessId)))
+            || (existing().status == 'ISSUED'
+              && incoming().status in ['PAID', 'CANCELLED']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      match /expenses/{expenseId} {
+        allow get: if isValidId(businessId) && isValidId(expenseId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(expenseId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isFiscalPeriodOpen(businessId)
+          && isValidFinancialDoc(incoming(), businessId)
+          && incoming().status in ['DRAFT', 'ISSUED']
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId)
+          && isValidId(expenseId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isValidFinancialDoc(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().updatedAt == request.time
+          && (
+            (existing().status == 'DRAFT'
+              && incoming().status in ['DRAFT', 'ISSUED', 'CANCELLED']
+              && (incoming().status != 'ISSUED' || isFiscalPeriodOpen(businessId)))
+            || (existing().status == 'ISSUED'
+              && incoming().status in ['PAID', 'CANCELLED']
+              && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+          );
+        allow delete: if false;
+      }
+
+      match /creditRecords/{recordId} {
+        allow get: if isValidId(businessId) && isValidId(recordId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(recordId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR'])
+          && isBusinessOperational(businessId)
+          && isValidCreditRecord(incoming(), businessId)
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId)
+          && isValidId(recordId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR'])
+          && isBusinessOperational(businessId)
+          && existing().status != 'SETTLED'
+          && isValidCreditRecord(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().direction == existing().direction
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+
+      match /documents/{documentId} {
+        allow get: if isValidId(businessId) && isValidId(documentId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(documentId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isValidBusinessDocumentRef(incoming(), businessId)
+          && incoming().createdAt == request.time;
+        allow update: if false;
+        allow delete: if isValidId(businessId) && isValidId(documentId) && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER']);
+      }
+
+      match /notifications/{notificationId} {
+        allow get: if isValidId(businessId) && isValidId(notificationId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create, delete: if false;
+        allow update: if isValidId(businessId)
+          && isValidId(notificationId)
+          && isActiveBusinessMember(businessId)
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read'])
+          && incoming().read is bool;
+      }
+
+      match /activityLogs/{activityId} {
+        allow get: if isValidId(businessId)
+          && isValidId(activityId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'SUPPORT_AGENT']);
+        allow list: if hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'SUPPORT_AGENT'])
+          && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(activityId)
+          && isVerifiedUser()
+          && (isActiveBusinessMember(businessId)
+            || (getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE'
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid))
+          && isValidActivityLog(incoming(), businessId)
+          && incoming().actorUid == request.auth.uid
+          && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /settings/{settingId} {
+        allow get: if isValidId(businessId) && isValidId(settingId) && isActiveBusinessMember(businessId);
+        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow create: if isValidId(businessId)
+          && isValidId(settingId)
+          && isVerifiedUser()
+          && (hasBusinessRole(businessId, ['OWNER'])
+            || (getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role == 'OWNER'
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE'
+              && getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid))
+          && isValidBusinessSetting(incoming(), businessId)
+          && incoming().periodStatus == 'OPEN'
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(businessId)
+          && isValidId(settingId)
+          && isVerifiedUser()
+          && isValidBusinessSetting(incoming(), businessId)
+          && existing().periodStatus != 'HARD_LOCKED'
+          && incoming().businessId == existing().businessId
+          && incoming().updatedAt == request.time
+          && (
+            hasBusinessRole(businessId, ['OWNER'])
+            || (hasBusinessRole(businessId, ['ACCOUNTANT_CA'])
+              && incoming().periodStatus in ['SOFT_LOCKED', 'HARD_LOCKED'])
+          );
+        allow delete: if false;
+      }
+    }
+  }
+}

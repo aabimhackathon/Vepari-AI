@@ -1,0 +1,81 @@
+name: CI — Security, Secrets & License Compliance
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  secret-scan:
+    name: Gitleaks Secret Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  dependency-and-license-gate:
+    name: Dependency Audit & Forbidden License Gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+      - name: Verify Corepack pnpm v10
+        run: pnpm --version
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Run pnpm vulnerability audit (high/critical)
+        run: pnpm audit --audit-level=high
+      - name: Block forbidden packages and licenses (AGPL/SUL/OpenRAIL-M)
+        run: |
+          node -e '
+            const fs = require("fs");
+            const lock = fs.readFileSync("pnpm-lock.yaml", "utf8");
+            const banned = ["n8n", "pymupdf", "fitz", "surya-ocr", "gemma-3"];
+            const hits = banned.filter((pkg) => new RegExp("\\\\b" + pkg + "\\\\b", "i").test(lock));
+            if (hits.length > 0) {
+              console.error("Blocked package(s) detected in pnpm-lock.yaml:", hits);
+              process.exit(1);
+            }
+            const pyToml = fs.readFileSync("services/ai-ml/pyproject.toml", "utf8");
+            const pyHits = banned.filter((pkg) => new RegExp("\\\\b" + pkg + "\\\\b", "i").test(pyToml));
+            if (pyHits.length > 0) {
+              console.error("Blocked Python package(s) detected in pyproject.toml:", pyHits);
+              process.exit(1);
+            }
+            console.log("License & package deny-list check passed.");
+          '
+      - name: Verify no committed .env, sqlite, or competing lockfiles
+        run: |
+          bad_files=$(git ls-files | grep -E '(^\.env($|\.)|\.(sqlite|sqlite3|db|pem|key|p12|tfstate)$|^(bun\.lock|package-lock\.json|yarn\.lock)$)' | grep -v '^\.env\.example$' || true)
+          if [ -n "$bad_files" ]; then
+            echo "Forbidden tracked files detected:"
+            echo "$bad_files"
+            exit 1
+          fi
+
+  trivy-fs-scan:
+    name: Trivy Filesystem Vulnerability Scan
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run Trivy filesystem scan
+        uses: aquasecurity/trivy-action@0.30.0
+        with:
+          scan-type: "fs"
+          scan-ref: "."
+          severity: "CRITICAL,HIGH"
+          exit-code: "1"
+          ignore-unfixed: true

@@ -1,0 +1,55 @@
+# Dependencies & Package Managers
+node_modules/
+.pnpm-store/
+.venv/
+__pycache__/
+*.pyc
+bun.lock
+package-lock.json
+yarn.lock
+
+# Build Outputs & Generated Code
+build/
+dist/
+coverage/
+apps/api/dist/
+apps/api/src/generated/
+apps/web/dist/
+packages/*/dist/
+*.tsbuildinfo
+
+# Environment & Secrets (NEVER commit secrets to public repo)
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.keystore
+*.jks
+credentials*.json
+service-account*.json
+
+# Local Databases, Backups & Raw Media
+*.sqlite
+*.sqlite3
+*.db
+*.db-shm
+*.db-wal
+*.sql.gz
+*.dump
+
+# Infrastructure State & Private Vars
+*.tfstate
+*.tfstate.*
+*.tfvars
+!infra/terraform/*.tfvars.example
+.terraform/
+
+# OS, Editor & Container Internals
+.DS_Store
+*.log
+npm-debug.log*
+pnpm-debug.log*
+.aistudio/

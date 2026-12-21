@@ -1,0 +1,92 @@
+# VEPARI AI — Your AI Co-Founder
+
+> Official public brand and product-information website for VEPARI AI, an AI-powered Business Operating System and interconnected ecosystem built for Indian entrepreneurs from idea exploration through operations, growth, and transitions.
+
+This site is exclusively informational across 69 canonical public routes. It does not expose user authentication, private business workspaces, or live application APIs. Production domain verification is pending owner configuration.
+
+## Core Sections
+
+- [Homepage](/): Official brand overview, business challenges, lifecycle progression, and ecosystem introduction.
+- [Platform](/platform): Overview of the Business Operating System and 13 capability modules (clearly distinguishing foundation, planned, and verification-pending capabilities).
+- [Business Journey](/business-journey): Explore, Establish, Operate, Grow, and Transitions stages across business lifecycles.
+- [VEPARI AI Business Growth Network](/business-growth-network): Four interconnected pillars — Connect, Guidance, Funding, and Business Services.
+- [Business Solutions](/solutions): Tailored guidance for aspiring entrepreneurs, informal businesses, micro, small, and medium enterprises, collectives, and multi-business organisations.
+- [Resources](/resources): Educational guides, knowledge centre, entrepreneurship, finance, banking, official government scheme portals, compliance portals, forthcoming templates, FAQs, and glossary.
+- [News & Updates](/updates): Factual product milestones plus category hubs for announcements, events, and media.
+- [About](/about): Vision, mission, approach, story, philosophy, impact principles, and team publication notice.
+- [Contact](/contact): Verified enquiry channels (`aabim.hackathon@gmail.com`) for general, partnerships, media, and support enquiries.
+
+## Platform Capabilities
+
+- [Business Operating System](/platform/business-operating-system)
+- [AI Co-Founder](/platform/ai-co-founder)
+- [Business Memory](/platform/business-memory)
+- [Financial Intelligence](/platform/financial-intelligence)
+- [Credit Intelligence](/platform/credit-intelligence)
+- [Business Operations](/platform/business-operations)
+- [Market Intelligence](/platform/market-intelligence)
+- [Inventory](/platform/inventory)
+- [Accounting](/platform/accounting)
+- [Banking](/platform/banking)
+- [Tax and Compliance](/platform/tax-and-compliance)
+- [Documents](/platform/documents)
+- [Multilingual](/platform/multilingual)
+
+## Resources Library
+
+- [Business Guides](/resources/business-guides)
+- [Knowledge Centre](/resources/knowledge-centre)
+- [Entrepreneurship](/resources/entrepreneurship)
+- [Finance & Accounting](/resources/finance-and-accounting)
+- [Banking & Credit](/resources/banking-and-credit)
+- [Government Schemes](/resources/government-schemes)
+- [Compliance](/resources/compliance)
+- [Templates](/resources/templates)
+- [Frequently Asked Questions](/resources/frequently-asked-questions)
+- [Glossary](/resources/glossary)
+
+## News & Updates
+
+- [All Updates](/updates)
+- [Announcements](/updates/announcements)
+- [Product Updates](/updates/product-updates)
+- [Events](/updates/events)
+- [Media](/updates/media)
+
+## Business Journey
+
+- [Explore](/business-journey/explore)
+- [Establish](/business-journey/establish)
+- [Operate](/business-journey/operate)
+- [Grow](/business-journey/grow)
+- [Transitions](/business-journey/transitions)
+
+## VEPARI AI Business Growth Network
+
+- [Connect](/business-growth-network/connect): Suppliers, buyers, partners, networks, collaboration, and opportunities.
+- [Guidance](/business-growth-network/guidance): Mentorship, expertise, advisory, development support, and structured action plans.
+- [Funding](/business-growth-network/funding): Capital readiness, funding discovery, government schemes, loans, and investor preparation. Outcomes are never guaranteed.
+- [Business Services](/business-growth-network/business-services): Business formation, registration guidance, licensing, documentation, compliance, and service discovery. Outcomes are never guaranteed.
+
+## About & Contact
+
+- [Vision and Mission](/about/vision-and-mission)
+- [Our Approach](/about/our-approach)
+- [Our Story](/about/our-story)
+- [Our Philosophy](/about/our-philosophy)
+- [Impact](/about/impact)
+- [Team](/about/team)
+- [General Enquiries](/contact/general)
+- [Partnerships](/contact/partnerships)
+- [Media Enquiries](/contact/media)
+- [Support & Feedback](/contact/support)
+
+## Trust & Legal
+
+- [Privacy Policy](/privacy-policy)
+- [Terms and Conditions](/terms-and-conditions)
+- [Cookie Policy](/cookie-policy)
+- [Refund Policy](/refund-policy)
+- [Data Protection](/data-protection)
+- [Security](/security)
+- [Accessibility](/accessibility)

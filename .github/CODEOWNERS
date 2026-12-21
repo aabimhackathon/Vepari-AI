@@ -1,0 +1,5 @@
+# Repository Ownership & Review Boundaries
+* @aabimhackathon
+/apps/api/prisma/ @aabimhackathon
+/.github/ @aabimhackathon
+/infra/ @aabimhackathon

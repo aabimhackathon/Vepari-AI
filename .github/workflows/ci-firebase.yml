@@ -1,0 +1,56 @@
+name: CI — Firebase Security & Service Tests
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  firebase-rules-and-tests:
+    name: Firestore Rules Lint, Build & Domain Tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+      - name: Setup Java 21 (Temurin) for Firebase Emulator Suite
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+      - name: Cache Firebase Emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firebase-emulators-15.39.0
+      - name: Install pinned Firebase CLI (15.39.0)
+        run: npm install -g firebase-tools@15.39.0
+      - name: Print runtime tool versions
+        run: |
+          echo "Node: $(node -v)"
+          echo "pnpm: $(pnpm -v)"
+          echo "Java:"
+          java -version
+          echo "Firebase CLI: $(firebase --version)"
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint Firestore Security Rules
+        run: pnpm run lint:rules
+      - name: Build shared contract packages
+        run: pnpm --filter "./packages/*" build
+      - name: Run automated service & security invariant tests
+        run: pnpm test
+      - name: Run live Auth & Firestore Emulator security and concurrency tests
+        env:
+          CI: "true"
+        run: pnpm run test:emulator
+      - name: Typecheck & build web app
+        run: pnpm run lint && pnpm run build
+

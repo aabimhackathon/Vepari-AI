@@ -1,0 +1,610 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Firebase Auth user profile metadata. Authoritative uid is bound to request.auth.uid.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "minLength": 5,
+          "maxLength": 180,
+          "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 100
+        },
+        "photoURL": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 500,
+          "pattern": "^https://.+"
+        },
+        "accountStatus": {
+          "type": "string",
+          "enum": ["ACTIVE", "SUSPENDED", "PENDING_DELETION"]
+        },
+        "preferredLanguage": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12,
+          "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$"
+        },
+        "themePreference": {
+          "type": "string",
+          "enum": ["light", "dark", "system"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "lastLoginAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "accountStatus",
+        "preferredLanguage",
+        "themePreference",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Owner-only notification and display preferences.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "inAppUpdatesEnabled": { "type": "boolean" },
+        "productNewsOptIn": { "type": "boolean" },
+        "securityAlertsEnabled": { "type": "boolean" },
+        "localeCode": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 12,
+          "pattern": "^[a-z]{2,3}(-[A-Za-z0-9]{2,4})?$"
+        },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerId",
+        "inAppUpdatesEnabled",
+        "productNewsOptIn",
+        "securityAlertsEnabled",
+        "localeCode",
+        "updatedAt"
+      ]
+    },
+    "UserDevice": {
+      "title": "UserDevice",
+      "description": "Owner-only registered Web/Android/iOS FCM device token hash record.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "deviceKey": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "platform": {
+          "type": "string",
+          "enum": ["WEB", "ANDROID", "IOS"]
+        },
+        "tokenHash": {
+          "type": "string",
+          "minLength": 64,
+          "maxLength": 64,
+          "pattern": "^[a-f0-9]{64}$"
+        },
+        "appVersion": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "deviceKey", "platform", "tokenHash", "isActive", "updatedAt"]
+    },
+    "AdminMarker": {
+      "title": "AdminMarker",
+      "description": "Console-managed platform admin marker keyed by Firebase Auth UID. Client writes denied.",
+      "type": "object",
+      "properties": {
+        "role": {
+          "type": "string",
+          "enum": ["SUPER_ADMIN", "CONTENT_PUBLISHER", "CONTENT_EDITOR", "ENQUIRY_MANAGER"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["role", "createdAt"]
+    },
+    "Business": {
+      "title": "Business",
+      "description": "Tenant business root document owned by a verified Firebase user.",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "ownerUid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "legalName": {
+          "type": "string",
+          "minLength": 2,
+          "maxLength": 200
+        },
+        "entityType": {
+          "type": "string",
+          "enum": [
+            "INFORMAL_VENTURE",
+            "SOLE_PROPRIETORSHIP",
+            "HUF",
+            "PARTNERSHIP_FIRM",
+            "LLP",
+            "OPC",
+            "PRIVATE_LIMITED",
+            "PUBLIC_LIMITED",
+            "SECTION_8_NPO",
+            "PRODUCER_COMPANY",
+            "STATE_COOPERATIVE",
+            "MULTI_STATE_COOPERATIVE",
+            "TRUST_OR_SOCIETY"
+          ]
+        },
+        "lifecycleStage": {
+          "type": "string",
+          "enum": ["EXPLORING", "ESTABLISHING", "OPERATING", "PAUSED_CLOSED"]
+        },
+        "baseCurrency": {
+          "type": "string",
+          "enum": ["INR"]
+        },
+        "fiscalStartMonth": {
+          "type": "integer"
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "ownerUid",
+        "legalName",
+        "entityType",
+        "lifecycleStage",
+        "baseCurrency",
+        "fiscalStartMonth",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BusinessMember": {
+      "title": "BusinessMember",
+      "description": "Member role binding under businesses/{businessId}/members/{uid}.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "businessId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "role": {
+          "type": "string",
+          "enum": [
+            "OWNER",
+            "CO_FOUNDER",
+            "FINANCE_MGR",
+            "ACCOUNTANT_CA",
+            "INVENTORY_OPS",
+            "SALES_STAFF",
+            "MENTOR",
+            "INVESTOR",
+            "SUPPORT_AGENT"
+          ]
+        },
+        "status": {
+          "type": "string",
+          "enum": ["ACTIVE", "REVOKED"]
+        },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "businessId", "role", "status", "createdAt", "updatedAt"]
+    },
+    "BusinessMemoryProfile": {
+      "title": "BusinessMemoryProfile",
+      "description": "Business Memory statutory and contextual profile metadata.",
+      "type": "object",
+      "properties": {
+        "businessId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "udyamStatus": {
+          "type": "string",
+          "enum": ["API_KYB_VERIFIED", "CERT_UPLOADED_REVIEWED", "SELF_DECLARED"]
+        },
+        "sector": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "city": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "stateCode": { "type": "string", "minLength": 2, "maxLength": 2, "pattern": "^[0-9]{2}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "udyamStatus", "updatedAt"]
+    },
+    "BusinessCounterparty": {
+      "title": "BusinessCounterparty",
+      "description": "Customer or supplier directory record with credit terms in integer paise.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "kind": { "type": "string", "enum": ["CUSTOMER", "SUPPLIER"] },
+        "name": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "creditLimitPaise": { "type": "integer" },
+        "outstandingPaise": { "type": "integer" },
+        "paymentTermsDays": { "type": "integer" },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "kind", "name", "creditLimitPaise", "outstandingPaise", "isActive", "updatedAt"]
+    },
+    "LedgerAccount": {
+      "title": "LedgerAccount",
+      "description": "Chart of accounts entry stored in integer paise.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "code": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "name": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "group": { "type": "string", "enum": ["ASSET", "LIABILITY", "EQUITY", "INCOME", "EXPENSE"] },
+        "openingBalancePaise": { "type": "integer" },
+        "currentBalancePaise": { "type": "integer" },
+        "lastTransactionId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "isActive": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId",
+        "code",
+        "name",
+        "group",
+        "openingBalancePaise",
+        "currentBalancePaise",
+        "isActive",
+        "updatedAt"
+      ]
+    },
+    "AccountingTransaction": {
+      "title": "AccountingTransaction",
+      "description": "Double-entry voucher header enforcing totalDebitPaise == totalCreditPaise > 0.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "referenceNo": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9/-]{1,16}$" },
+        "idempotencyKey": { "type": "string", "minLength": 8, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fiscalYear": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "narration": { "type": "string", "minLength": 3, "maxLength": 300 },
+        "totalDebitPaise": { "type": "integer" },
+        "totalCreditPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DRAFT", "POSTED", "CANCELLED", "REVERSED"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId",
+        "referenceNo",
+        "idempotencyKey",
+        "fiscalYear",
+        "entryDate",
+        "narration",
+        "totalDebitPaise",
+        "totalCreditPaise",
+        "status",
+        "createdBy",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable individual debit or credit line belonging to an AccountingTransaction.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "transactionId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "accountCode": { "type": "string", "minLength": 2, "maxLength": 32, "pattern": "^[A-Z0-9_\\-]+$" },
+        "debitPaise": { "type": "integer" },
+        "creditPaise": { "type": "integer" },
+        "entryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId",
+        "transactionId",
+        "accountCode",
+        "debitPaise",
+        "creditPaise",
+        "entryDate",
+        "createdAt"
+      ]
+    },
+    "BusinessFinancialDoc": {
+      "title": "BusinessFinancialDoc",
+      "description": "Sales invoice or expense document metadata stored in integer paise.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "docNo": { "type": "string", "minLength": 1, "maxLength": 16, "pattern": "^[A-Za-z0-9/-]{1,16}$" },
+        "counterpartyName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "amountPaise": { "type": "integer" },
+        "taxPaise": { "type": "integer" },
+        "status": { "type": "string", "enum": ["DRAFT", "ISSUED", "PAID", "CANCELLED"] },
+        "issueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "docNo", "counterpartyName", "amountPaise", "status", "issueDate", "updatedAt"]
+    },
+    "CreditRecord": {
+      "title": "CreditRecord",
+      "description": "Customer or supplier credit exposure and payment follow-up record.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "direction": { "type": "string", "enum": ["RECEIVABLE", "PAYABLE"] },
+        "counterpartyName": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "principalPaise": { "type": "integer" },
+        "outstandingPaise": { "type": "integer" },
+        "dueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["OPEN", "OVERDUE", "SETTLED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId",
+        "direction",
+        "counterpartyName",
+        "principalPaise",
+        "outstandingPaise",
+        "dueDate",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "BusinessDocumentRef": {
+      "title": "BusinessDocumentRef",
+      "description": "Non-binary business document index metadata.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "category": { "type": "string", "enum": ["COMPLIANCE", "INVOICE", "AGREEMENT", "OTHER"] },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "title", "category", "createdAt"]
+    },
+    "BusinessNotification": {
+      "title": "BusinessNotification",
+      "description": "In-app notification record stored per business. Client creation/deletion denied.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "category": {
+          "type": "string",
+          "enum": [
+            "BUSINESS_ACTIVITY",
+            "CREDIT_PAYMENT_REMINDER",
+            "CUSTOMER_PAYMENT_REMINDER",
+            "BUSINESS_UPDATE",
+            "INVENTORY_ALERT",
+            "SYSTEM_ANNOUNCEMENT",
+            "SECURITY_ALERT",
+            "ACCOUNT_NOTICE"
+          ]
+        },
+        "title": { "type": "string", "minLength": 3, "maxLength": 140 },
+        "bodySummary": { "type": "string", "minLength": 5, "maxLength": 320 },
+        "read": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "category", "title", "bodySummary", "read", "createdAt"]
+    },
+    "ActivityLog": {
+      "title": "ActivityLog",
+      "description": "Append-only immutable audit log entry.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "actorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "action": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "entityType": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "entityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "payloadHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "actorUid", "action", "entityType", "entityId", "payloadHash", "createdAt"]
+    },
+    "BusinessSetting": {
+      "title": "BusinessSetting",
+      "description": "Fiscal period boundary and operating settings per business.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "fiscalYearCode": { "type": "string", "minLength": 4, "maxLength": 16 },
+        "periodStatus": { "type": "string", "enum": ["OPEN", "SOFT_LOCKED", "HARD_LOCKED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "fiscalYearCode", "periodStatus", "updatedAt"]
+    },
+    "PublicAnnouncement": {
+      "title": "PublicAnnouncement",
+      "description": "Publicly readable News & Updates article when status == PUBLISHED && published == true.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 140, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "body": { "type": "string", "minLength": 20, "maxLength": 40000 },
+        "category": { "type": "string", "enum": ["ANNOUNCEMENTS", "PRODUCT_UPDATES", "EVENTS", "MEDIA"] },
+        "status": { "type": "string", "enum": ["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"] },
+        "published": { "type": "boolean" },
+        "authorAttribution": { "type": "string", "minLength": 1, "maxLength": 160 },
+        "coverImageUrl": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https://.+" },
+        "coverImageAlt": { "type": "string", "minLength": 3, "maxLength": 240 },
+        "seoTitle": { "type": "string", "minLength": 5, "maxLength": 120 },
+        "seoDescription": { "type": "string", "minLength": 20, "maxLength": 300 },
+        "publishedAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "slug",
+        "title",
+        "summary",
+        "body",
+        "category",
+        "status",
+        "published",
+        "seoTitle",
+        "seoDescription",
+        "updatedAt"
+      ]
+    },
+    "PublicResource": {
+      "title": "PublicResource",
+      "description": "Publicly readable guide or compliance library record when status == PUBLISHED.",
+      "type": "object",
+      "properties": {
+        "slug": { "type": "string", "minLength": 2, "maxLength": 140, "pattern": "^[a-z0-9]+(?:-[a-z0-9]+)*$" },
+        "title": { "type": "string", "minLength": 3, "maxLength": 200 },
+        "category": {
+          "type": "string",
+          "enum": [
+            "BUSINESS_GUIDES",
+            "KNOWLEDGE_CENTRE",
+            "ENTREPRENEURSHIP",
+            "FINANCE_AND_ACCOUNTING",
+            "BANKING_AND_CREDIT",
+            "GOVERNMENT_SCHEMES",
+            "COMPLIANCE",
+            "TEMPLATES"
+          ]
+        },
+        "summary": { "type": "string", "minLength": 10, "maxLength": 500 },
+        "body": { "type": "string", "minLength": 20, "maxLength": 40000 },
+        "version": { "type": "string", "minLength": 5, "maxLength": 24, "pattern": "^\\d+\\.\\d+\\.\\d+$" },
+        "status": { "type": "string", "enum": ["DRAFT", "IN_REVIEW", "PUBLISHED", "ARCHIVED"] },
+        "documentFormat": { "type": "string", "minLength": 2, "maxLength": 64 },
+        "documentUrl": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https://.+" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["slug", "title", "category", "summary", "body", "version", "status", "updatedAt"]
+    },
+    "PublicEnquiry": {
+      "title": "PublicEnquiry",
+      "description": "Public contact intake record (write-once publicly; read/triage strictly admin-only).",
+      "type": "object",
+      "properties": {
+        "referenceCode": { "type": "string", "minLength": 14, "maxLength": 32, "pattern": "^VEP-ENQ-\\d{4}-[A-Z0-9]{6}$" },
+        "channel": { "type": "string", "enum": ["GENERAL", "PARTNERSHIPS", "MEDIA", "SUPPORT"] },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "senderName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "senderEmail": { "type": "string", "minLength": 5, "maxLength": 180, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "message": { "type": "string", "minLength": 15, "maxLength": 2000 },
+        "consentGiven": { "type": "boolean" },
+        "consentVersion": { "type": "string", "minLength": 2, "maxLength": 32 },
+        "dedupeHash": { "type": "string", "minLength": 64, "maxLength": 64, "pattern": "^[a-f0-9]{64}$" },
+        "status": { "type": "string", "enum": ["NEW", "REVIEWED", "RESPONDED", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "referenceCode",
+        "channel",
+        "topic",
+        "senderName",
+        "senderEmail",
+        "message",
+        "consentGiven",
+        "consentVersion",
+        "dedupeHash",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "SystemConfiguration": {
+      "title": "SystemConfiguration",
+      "description": "Non-secret public feature configuration controlled by SUPER_ADMIN.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "minLength": 2, "maxLength": 80, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "publicUpdatesFeedEnabled": { "type": "boolean" },
+        "enquiriesIntakeEnabled": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "publicUpdatesFeedEnabled", "enquiriesIntakeEnabled", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Owner-only Firebase Auth user profile." },
+    "/users/{uid}/preferences/{prefId}": { "schema": { "$ref": "#/entities/UserPreferences" }, "description": "Owner-only notification and locale preferences." },
+    "/users/{uid}/devices/{deviceId}": { "schema": { "$ref": "#/entities/UserDevice" }, "description": "Owner-only registered FCM device token hashes." },
+    "/admins/{adminId}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Console-provisioned admin role markers." },
+    "/businesses/{businessId}": { "schema": { "$ref": "#/entities/Business" }, "description": "Tenant business root document." },
+    "/businesses/{businessId}/members/{memberId}": { "schema": { "$ref": "#/entities/BusinessMember" }, "description": "Tenant role memberships." },
+    "/businesses/{businessId}/profile/{docId}": { "schema": { "$ref": "#/entities/BusinessMemoryProfile" }, "description": "Business Memory statutory profile." },
+    "/businesses/{businessId}/customers/{customerId}": { "schema": { "$ref": "#/entities/BusinessCounterparty" }, "description": "Tenant customer credit records." },
+    "/businesses/{businessId}/suppliers/{supplierId}": { "schema": { "$ref": "#/entities/BusinessCounterparty" }, "description": "Tenant supplier credit records." },
+    "/businesses/{businessId}/accounts/{accountId}": { "schema": { "$ref": "#/entities/LedgerAccount" }, "description": "Tenant Chart of Accounts." },
+    "/businesses/{businessId}/transactions/{transactionId}": { "schema": { "$ref": "#/entities/AccountingTransaction" }, "description": "Double-entry accounting voucher headers." },
+    "/businesses/{businessId}/ledgerEntries/{entryId}": { "schema": { "$ref": "#/entities/LedgerEntry" }, "description": "Immutable double-entry ledger lines." },
+    "/businesses/{businessId}/invoices/{invoiceId}": { "schema": { "$ref": "#/entities/BusinessFinancialDoc" }, "description": "Sales invoice metadata." },
+    "/businesses/{businessId}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/BusinessFinancialDoc" }, "description": "Expense document metadata." },
+    "/businesses/{businessId}/creditRecords/{recordId}": { "schema": { "$ref": "#/entities/CreditRecord" }, "description": "Credit intelligence receivables & payables." },
+    "/businesses/{businessId}/documents/{documentId}": { "schema": { "$ref": "#/entities/BusinessDocumentRef" }, "description": "Non-binary business document index." },
+    "/businesses/{businessId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/BusinessNotification" }, "description": "In-app business notification records." },
+    "/businesses/{businessId}/activityLogs/{activityId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Append-only business audit log." },
+    "/businesses/{businessId}/settings/{settingId}": { "schema": { "$ref": "#/entities/BusinessSetting" }, "description": "Fiscal period boundary settings." },
+    "/publicAnnouncements/{announcementId}": { "schema": { "$ref": "#/entities/PublicAnnouncement" }, "description": "CMS News & Updates articles." },
+    "/publicResources/{resourceId}": { "schema": { "$ref": "#/entities/PublicResource" }, "description": "Published resource guides and compliance metadata." },
+    "/publicEnquiries/{enquiryId}": { "schema": { "$ref": "#/entities/PublicEnquiry" }, "description": "Public enquiry submissions (admin read/triage only)." },
+    "/systemConfiguration/{documentId}": { "schema": { "$ref": "#/entities/SystemConfiguration" }, "description": "Non-secret global feature switches." }
+  }
+}

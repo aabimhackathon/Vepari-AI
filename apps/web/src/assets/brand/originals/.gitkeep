@@ -1,0 +1,6 @@
+# Original WEBP Brand Assets Pending
+
+This directory (`apps/web/src/assets/brand/originals/`) is reserved exclusively for the unmodified official VEPARI AI WEBP brand assets.
+
+- Do not place PNG conversions, SVGs, or placeholder logos here.
+- `manifest.sha256` must be generated only after the official WEBP files are supplied.

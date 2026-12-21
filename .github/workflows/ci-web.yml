@@ -1,0 +1,54 @@
+name: CI — Web & Shared Packages
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  web-build-and-check:
+    name: Shared Packages + Web Typecheck, Lint & Bundle Budget
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Typecheck & build shared packages
+        run: pnpm --filter "./packages/*" build
+      - name: Web typecheck (TypeScript 7) & lint
+        run: |
+          pnpm --filter @vepari/web typecheck
+          pnpm --filter @vepari/web lint
+      - name: Web production Vite build & bundle budget check
+        run: |
+          pnpm --filter @vepari/web build
+          node -e '
+            const fs = require("fs");
+            const path = require("path");
+            const zlib = require("zlib");
+            const assetsDir = path.join("apps/web/dist/assets");
+            const files = fs.readdirSync(assetsDir).filter((f) => f.endsWith(".js") || f.endsWith(".css"));
+            let totalGzip = 0;
+            let nonFirebaseGzip = 0;
+            for (const f of files) {
+              const gz = zlib.gzipSync(fs.readFileSync(path.join(assetsDir, f)));
+              totalGzip += gz.length;
+              if (!f.startsWith("firebase-sdk")) nonFirebaseGzip += gz.length;
+              console.log(f, (gz.length / 1024).toFixed(2), "KB gzip");
+            }
+            console.log("Non-Firebase JS+CSS gzip:", (nonFirebaseGzip / 1024).toFixed(2), "KB");
+            console.log("Total JS+CSS gzip:", (totalGzip / 1024).toFixed(2), "KB");
+            if (nonFirebaseGzip > 300 * 1024 || totalGzip > 520 * 1024) {
+              console.error("Bundle exceeds gzip budget!");
+              process.exit(1);
+            }
+          '

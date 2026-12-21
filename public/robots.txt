@@ -1,0 +1,7 @@
+# VEPARI AI — Public Website robots.txt
+# Replace placeholder Sitemap origin with the owner-verified production domain before launch.
+User-agent: *
+Allow: /
+Disallow: /404
+
+Sitemap: https://YOUR-VERIFIED-DOMAIN.example/sitemap.xml
