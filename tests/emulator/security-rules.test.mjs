@@ -42,6 +42,7 @@ beforeEach(async () => {
 
 after(async () => {
   if (testEnv) {
+    await testEnv.clearFirestore();
     await testEnv.cleanup();
   }
 });

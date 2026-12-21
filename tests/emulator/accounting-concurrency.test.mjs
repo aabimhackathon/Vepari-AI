@@ -35,6 +35,7 @@ beforeEach(async () => {
 
 after(async () => {
   if (testEnv) {
+    await testEnv.clearFirestore();
     await testEnv.cleanup();
   }
 });
@@ -133,9 +134,18 @@ test('Accounting: valid balanced multi-document voucher posting passes getAfter/
 
   const cashAfter = await getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'CASH'));
   const salesAfter = await getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'SALES'));
+  const debitLine = await getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-post-1_0'));
+  const creditLine = await getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-post-1_1'));
+  const auditLog = await getDoc(doc(caDb, 'businesses', BIZ_A, 'activityLogs', 'post_tx-post-1'));
   assert.equal(cashAfter.data().currentBalancePaise, 175000);
   assert.equal(cashAfter.data().lastTransactionId, 'tx-post-1');
   assert.equal(salesAfter.data().currentBalancePaise, 75000);
+  assert.equal(salesAfter.data().lastTransactionId, 'tx-post-1');
+  assert.equal(debitLine.exists(), true);
+  assert.equal(debitLine.data().debitPaise, 25000);
+  assert.equal(creditLine.exists(), true);
+  assert.equal(creditLine.data().creditPaise, 25000);
+  assert.equal(auditLog.exists(), true);
 });
 
 test('Accounting: unbalanced voucher, missing ledger entries, wrong lastTransactionId, and invalid accountId fail', async () => {
@@ -179,6 +189,19 @@ test('Accounting: unbalanced voucher, missing ledger entries, wrong lastTransact
     updatedAt: serverTimestamp(),
   });
   await assertFails(batchNoEntries.commit());
+
+  // Failed transactions and batches must leave zero partial writes
+  const [unbalTx, unbalLine, noLinesTx, cashAfterFailures] = await Promise.all([
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'transactions', 'tx-unbal-1')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-unbal-1_0')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'transactions', 'tx-no-lines')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'CASH')),
+  ]);
+  assert.equal(unbalTx.exists(), false);
+  assert.equal(unbalLine.exists(), false);
+  assert.equal(noLinesTx.exists(), false);
+  assert.equal(cashAfterFailures.data().currentBalancePaise, 150000);
+  assert.equal(cashAfterFailures.data().lastTransactionId, 'tx-hist-1');
 });
 
 test('Accounting: atomic voucher reversal marks original REVERSED and posts balancing reversal entries', async () => {
@@ -236,8 +259,18 @@ test('Accounting: atomic voucher reversal marks original REVERSED and posts bala
 
   const origAfter = await getDoc(doc(caDb, 'businesses', BIZ_A, 'transactions', 'tx-hist-1'));
   const cashAfter = await getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'CASH'));
+  const salesAfter = await getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'SALES'));
+  const revLine0 = await getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-rev-1_0'));
+  const revLine1 = await getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-rev-1_1'));
   assert.equal(origAfter.data().status, 'REVERSED');
   assert.equal(cashAfter.data().currentBalancePaise, 100000);
+  assert.equal(cashAfter.data().lastTransactionId, 'tx-rev-1');
+  assert.equal(salesAfter.data().currentBalancePaise, 0);
+  assert.equal(salesAfter.data().lastTransactionId, 'tx-rev-1');
+  assert.equal(revLine0.exists(), true);
+  assert.equal(revLine0.data().creditPaise, 50000);
+  assert.equal(revLine1.exists(), true);
+  assert.equal(revLine1.data().debitPaise, 50000);
 });
 
 test('Accounting: fiscal period closed blocks new postings and reversals', async () => {
@@ -292,7 +325,15 @@ test('Concurrency: duplicate transaction submission, conflicting updates, and si
     }),
   ]);
   const dupSuccesses = dupResults.filter((r) => r.status === 'fulfilled');
+  const dupFailures = dupResults.filter((r) => r.status === 'rejected');
   assert.equal(dupSuccesses.length, 1);
+  assert.equal(dupFailures.length, 1);
+  const [dupLine0, dupLine1] = await Promise.all([
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-dup-race_0')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-dup-race_1')),
+  ]);
+  assert.equal(dupLine0.exists(), true);
+  assert.equal(dupLine1.exists(), true);
 
   // 2. Two users submit distinct balanced vouchers simultaneously -> Firestore transactions serialize cleanly
   const serialResults = await Promise.allSettled([
@@ -316,9 +357,22 @@ test('Concurrency: duplicate transaction submission, conflicting updates, and si
   ]);
   const serialSuccesses = serialResults.filter((r) => r.status === 'fulfilled');
   assert.equal(serialSuccesses.length, 2);
-  const cashSnap = await getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'CASH'));
-  // 150000 seed + 10000 dup + 15000 a + 20000 b = 195000
+  const [cashSnap, salesSnap, raceALine0, raceALine1, raceBLine0, raceBLine1] = await Promise.all([
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'CASH')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'accounts', 'SALES')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-race-a_0')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-race-a_1')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-race-b_0')),
+    getDoc(doc(caDb, 'businesses', BIZ_A, 'ledgerEntries', 'tx-race-b_1')),
+  ]);
+  // CASH: 150000 seed + 10000 dup + 15000 a + 20000 b = 195000
+  // SALES: 50000 seed + 10000 dup + 15000 a + 20000 b = 95000
   assert.equal(cashSnap.data().currentBalancePaise, 195000);
+  assert.equal(salesSnap.data().currentBalancePaise, 95000);
+  assert.equal(raceALine0.exists(), true);
+  assert.equal(raceALine1.exists(), true);
+  assert.equal(raceBLine0.exists(), true);
+  assert.equal(raceBLine1.exists(), true);
 
   // 3. Simultaneous invoice creation with distinct IDs both succeed (illustrates non-gapless Spark boundary)
   const invResults = await Promise.allSettled([
@@ -334,6 +388,8 @@ test('Concurrency: duplicate transaction submission, conflicting updates, and si
   assert.equal(invResults.filter((r) => r.status === 'fulfilled').length, 2);
 
   // 4. Concurrent credit record settlement vs overdue update via transactions
+  const ownerDb = dbFor(testEnv, ACTORS.ownerA);
+  const coFounderDb = dbFor(testEnv, ACTORS.coFounderA);
   const credResults = await Promise.allSettled([
     runTransaction(finDb, async (tx) => {
       const ref = doc(finDb, 'businesses', BIZ_A, 'creditRecords', 'cred-open-1');
@@ -341,8 +397,8 @@ test('Concurrency: duplicate transaction submission, conflicting updates, and si
       if (snap.data().status === 'SETTLED') throw new Error('ALREADY_SETTLED');
       tx.update(ref, { outstandingPaise: 0, status: 'SETTLED', updatedAt: serverTimestamp() });
     }),
-    runTransaction(dbFor(testEnv, ACTORS.ownerA), async (tx) => {
-      const ref = doc(dbFor(testEnv, ACTORS.ownerA), 'businesses', BIZ_A, 'creditRecords', 'cred-open-1');
+    runTransaction(ownerDb, async (tx) => {
+      const ref = doc(ownerDb, 'businesses', BIZ_A, 'creditRecords', 'cred-open-1');
       const snap = await tx.get(ref);
       if (snap.data().status === 'SETTLED') throw new Error('ALREADY_SETTLED');
       tx.update(ref, { status: 'OVERDUE', updatedAt: serverTimestamp() });
@@ -351,18 +407,23 @@ test('Concurrency: duplicate transaction submission, conflicting updates, and si
   assert.ok(credResults.some((r) => r.status === 'fulfilled'));
   const credFinal = await getDoc(doc(finDb, 'businesses', BIZ_A, 'creditRecords', 'cred-open-1'));
   assert.ok(['SETTLED', 'OVERDUE'].includes(credFinal.data().status));
+  if (credFinal.data().status === 'SETTLED') {
+    assert.equal(credFinal.data().outstandingPaise, 0);
+  }
 
   // 5. Conflicting business membership role updates: OWNER wins, CO_FOUNDER denied
   const memResults = await Promise.allSettled([
-    updateDoc(doc(dbFor(testEnv, ACTORS.ownerA), 'businesses', BIZ_A, 'members', ACTORS.salesA.uid), {
+    updateDoc(doc(ownerDb, 'businesses', BIZ_A, 'members', ACTORS.salesA.uid), {
       role: 'FINANCE_MGR',
       updatedAt: serverTimestamp(),
     }),
-    updateDoc(doc(dbFor(testEnv, ACTORS.coFounderA), 'businesses', BIZ_A, 'members', ACTORS.salesA.uid), {
+    updateDoc(doc(coFounderDb, 'businesses', BIZ_A, 'members', ACTORS.salesA.uid), {
       role: 'OWNER',
       updatedAt: serverTimestamp(),
     }),
   ]);
   assert.equal(memResults[0].status, 'fulfilled');
   assert.equal(memResults[1].status, 'rejected');
+  const salesMemberFinal = await getDoc(doc(ownerDb, 'businesses', BIZ_A, 'members', ACTORS.salesA.uid));
+  assert.equal(salesMemberFinal.data().role, 'FINANCE_MGR');
 });

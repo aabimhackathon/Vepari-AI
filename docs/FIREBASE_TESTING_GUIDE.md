@@ -40,8 +40,9 @@ corepack pnpm run test:emulator
 ```
 Runs:
 ```bash
-firebase emulators:exec --project demo-vepari-ai --only auth,firestore "node --test tests/emulator/*.test.mjs"
+firebase emulators:exec --project demo-vepari-ai --only auth,firestore "node --test --test-concurrency=1 tests/emulator/*.test.mjs"
 ```
+`--test-concurrency=1` is mandatory because both emulator test files target the shared isolated `demo-vepari-ai` `(default)` database; parallel execution causes `clearFirestore()` to hit `ABORTED: Transaction lock timeout` and wipe `biz-alpha` fixtures out from under concurrently running transactions.
 - `tests/emulator/security-rules.test.mjs` (14 test cases): positive & negative coverage across all 23 blueprint collections (`A–T`) including unauthenticated access, verified/unverified users, suspended user lockdown, admin markers, atomic business creation & hard-delete deny, membership management, cross-business isolation, direct balance tampering & stale `lastTransactionId` replay denial, ledger/audit immutability, notifications, issued/paid invoice & expense locks, credit record bounds, fiscal period `HARD_LOCKED` immutability, CMS draft privacy & RBAC, public enquiries, and `systemConfiguration` scoping.
 - `tests/emulator/accounting-concurrency.test.mjs` (5 test cases): multi-document `runTransaction` atomicity (`getAfter()`/`existsAfter()`), unbalanced/missing-line/wrong-`lastTransactionId`/wrong-`accountId` rejections, atomic reversal (`POSTED -> REVERSED`), closed fiscal period block, and 5 concurrency scenarios (duplicate `txId` race, concurrent distinct balanced vouchers, simultaneous invoice numbering confirming Spark's non-gapless boundary, concurrent credit record settlement/overdue race, and conflicting `OWNER` vs `CO_FOUNDER` membership updates).
 

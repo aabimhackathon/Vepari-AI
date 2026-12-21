@@ -15,8 +15,8 @@
     "lint:rules": "corepack pnpm exec eslint firestore.rules",
     "typecheck": "corepack pnpm -r typecheck",
     "test": "node --experimental-transform-types --test tests/*.test.mjs",
-    "test:emulator": "firebase emulators:exec --project demo-vepari-ai --only auth,firestore \"node --test tests/emulator/*.test.mjs\"",
-    "test:emulator:raw": "node --test tests/emulator/*.test.mjs",
+    "test:emulator": "firebase emulators:exec --project demo-vepari-ai --only auth,firestore \"node --test --test-concurrency=1 tests/emulator/*.test.mjs\"",
+    "test:emulator:raw": "node --test --test-concurrency=1 tests/emulator/*.test.mjs",
     "clean": "rm -rf apps/*/dist packages/*/dist"
   },
   "pnpm": {
