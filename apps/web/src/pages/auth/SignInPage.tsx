@@ -60,13 +60,13 @@ export default function SignInPage() {
   }, [clearRedirectError, redirectError]);
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || submitting !== null) return;
     if (!emailVerified) {
       navigate('/auth/verify-email', { replace: true });
       return;
     }
     navigate(safeNext, { replace: true });
-  }, [authReady, emailVerified, navigate, safeNext, user]);
+  }, [authReady, emailVerified, navigate, safeNext, submitting, user]);
 
   const handleEmailSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -87,9 +87,9 @@ export default function SignInPage() {
       validated.password,
       rememberSession,
     );
-    setSubmitting(null);
 
     if (!result.ok) {
+      setSubmitting(null);
       setFormError(result.message);
       return;
     }
@@ -109,9 +109,9 @@ export default function SignInPage() {
     setSubmitting('google');
 
     const result = await signInWithGoogle(rememberSession);
-    setSubmitting(null);
 
     if (!result.ok) {
+      setSubmitting(null);
       setFormError(result.message);
       if (result.errorCode === 'auth/popup-blocked') {
         setShowRedirectFallback(true);

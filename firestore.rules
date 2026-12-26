@@ -562,6 +562,30 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isAcceptedInviteForJoin(businessId, inviteData) {
+      return inviteData.businessId == businessId
+        && inviteData.status == 'ACCEPTED'
+        && inviteData.acceptedByUid == request.auth.uid;
+    }
+
+    function isValidInviteJoinActivity(businessId, data, memberData) {
+      return data.action == 'MEMBER_JOINED'
+        && data.entityType == 'BusinessMember'
+        && data.entityId == request.auth.uid
+        && ('inviteTokenHash' in memberData)
+        && isValidSha256(memberData.inviteTokenHash)
+        && isAcceptedInviteForJoin(
+          businessId,
+          getAfter(/databases/$(database)/documents/businessInvites/$(memberData.inviteTokenHash)).data
+        );
+    }
+
+    function isValidMemberAfterBootstrap(businessId, memberData, data) {
+      return memberData.status == 'ACTIVE'
+        && (getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid
+          || isValidInviteJoinActivity(businessId, data, memberData));
+    }
+
     function isValidBusinessSetting(data, businessId) {
       return data.keys().hasAll(['businessId', 'fiscalYearCode', 'periodStatus', 'updatedAt'])
         && data.keys().hasOnly(['businessId', 'fiscalYearCode', 'periodStatus', 'updatedAt'])
@@ -1281,8 +1305,11 @@ service cloud.firestore {
           && isValidId(activityId)
           && isVerifiedUser()
           && (isActiveBusinessMember(businessId)
-            || (getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE'
-              && getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid))
+            || isValidMemberAfterBootstrap(
+              businessId,
+              getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data,
+              incoming()
+            ))
           && isValidActivityLog(incoming(), businessId)
           && incoming().actorUid == request.auth.uid
           && incoming().createdAt == request.time;

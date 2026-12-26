@@ -206,7 +206,20 @@ test('Stage14-B. businessInvites enforces hashed ID, expiry Timestamp, email mat
     }),
   );
 
-  // Valid invite accepted atomically succeeds with synced membership
+  // Outsider cannot write standalone activityLogs before joining
+  await assertFails(
+    setDoc(doc(outsiderDb, 'businesses', BIZ_A, 'activityLogs', `join_${TOKEN_HASH_VALID.slice(0, 24)}`), {
+      businessId: BIZ_A,
+      actorUid: ACTORS.outsider.uid,
+      action: 'MEMBER_JOINED',
+      entityType: 'BusinessMember',
+      entityId: ACTORS.outsider.uid,
+      payloadHash: SHA256_SAMPLE,
+      createdAt: serverTimestamp(),
+    }),
+  );
+
+  // Valid invite accepted atomically succeeds with synced membership and MEMBER_JOINED activity log
   const okBatch = writeBatch(outsiderDb);
   okBatch.update(doc(outsiderDb, 'businessInvites', TOKEN_HASH_VALID), {
     status: 'ACCEPTED',
@@ -231,6 +244,15 @@ test('Stage14-B. businessInvites enforces hashed ID, expiry Timestamp, email mat
     role: 'MENTOR',
     status: 'ACTIVE',
     updatedAt: serverTimestamp(),
+  });
+  okBatch.set(doc(outsiderDb, 'businesses', BIZ_A, 'activityLogs', `join_${TOKEN_HASH_VALID.slice(0, 24)}`), {
+    businessId: BIZ_A,
+    actorUid: ACTORS.outsider.uid,
+    action: 'MEMBER_JOINED',
+    entityType: 'BusinessMember',
+    entityId: ACTORS.outsider.uid,
+    payloadHash: SHA256_SAMPLE,
+    createdAt: serverTimestamp(),
   });
   await assertSucceeds(okBatch.commit());
 });

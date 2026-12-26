@@ -191,8 +191,22 @@ export async function fetchLatestOobCode(
   return matches.length > 0 ? matches[matches.length - 1]! : null;
 }
 
+export async function waitForOobCode(
+  email: string,
+  requestType: 'VERIFY_EMAIL' | 'PASSWORD_RESET',
+  timeoutMs = 6000,
+): Promise<OobCodeEntry | null> {
+  const deadline = Date.now() + timeoutMs;
+  let latest = await fetchLatestOobCode(email, requestType);
+  while (!latest && Date.now() < deadline) {
+    await new Promise((resolvePromise) => setTimeout(resolvePromise, 150));
+    latest = await fetchLatestOobCode(email, requestType);
+  }
+  return latest;
+}
+
 export async function verifyEmailViaEmulatorOob(email: string): Promise<boolean> {
-  const entry = await fetchLatestOobCode(email, 'VERIFY_EMAIL');
+  const entry = await waitForOobCode(email, 'VERIFY_EMAIL');
   if (!entry?.oobLink) {
     return false;
   }

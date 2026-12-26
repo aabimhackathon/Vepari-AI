@@ -148,4 +148,12 @@ test('Phase 4 hardening: accounts block stale lastTransactionId replays and ledg
   assert.match(ledgerBlock[0], /\.data\.entryDate == incoming\(\)\.entryDate/);
 });
 
-
+test('Stage 18C hardening: activityLogs allows atomic invite-join logs bound to accepted invites without opening standalone writes', () => {
+  const activityBlock = rulesText.match(/match \/activityLogs\/\{activityId\}[\s\S]*?\n      \}/);
+  assert.ok(activityBlock, 'activityLogs rule block missing');
+  assert.match(activityBlock[0], /isActiveBusinessMember\(businessId\)/);
+  assert.match(activityBlock[0], /isValidMemberAfterBootstrap\(/);
+  assert.match(activityBlock[0], /allow update, delete: if false;/);
+  assert.match(rulesText, /function isValidInviteJoinActivity\(businessId, data, memberData\)[\s\S]*?data\.action == 'MEMBER_JOINED'/);
+  assert.match(rulesText, /function isAcceptedInviteForJoin\(businessId, inviteData\)[\s\S]*?inviteData\.status == 'ACCEPTED'/);
+});

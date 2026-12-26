@@ -62,9 +62,9 @@ export default function RegisterPage() {
   const strength = useMemo(() => evaluatePasswordStrength(password), [password]);
 
   useEffect(() => {
-    if (!authReady || !user) return;
+    if (!authReady || !user || submitting !== null) return;
     navigate(emailVerified ? '/app' : '/auth/verify-email', { replace: true });
-  }, [authReady, emailVerified, navigate, user]);
+  }, [authReady, emailVerified, navigate, submitting, user]);
 
   const handleSubmit = async (event: FormEvent) => {
     event.preventDefault();
@@ -91,9 +91,9 @@ export default function RegisterPage() {
       validated.password,
       validated.fullName,
     );
-    setSubmitting(null);
 
     if (!result.ok) {
+      setSubmitting(null);
       setFormError(result.message);
       return;
     }
@@ -109,8 +109,8 @@ export default function RegisterPage() {
     setShowRedirectFallback(false);
     setSubmitting('google');
     const result = await signInWithGoogle(true);
-    setSubmitting(null);
     if (!result.ok) {
+      setSubmitting(null);
       setFormError(result.message);
       if (result.errorCode === 'auth/popup-blocked') {
         setShowRedirectFallback(true);

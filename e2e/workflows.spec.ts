@@ -107,7 +107,11 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.getByPlaceholder('Debit').first().fill('5000.00');
     await page.getByPlaceholder('Credit').nth(1).fill('5000.00');
     await page.getByRole('button', { name: 'Post Balanced Voucher' }).click();
-    await expect(page.getByText('VEP/26-27/0001')).toBeVisible({ timeout: 15_000 });
+    const voucherRow = page.locator('tr', { hasText: 'VEP/26-27/0001' });
+    await expect(voucherRow.getByText('VEP/26-27/0001', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(voucherRow.getByText('POSTED', { exact: true })).toBeVisible({ timeout: 15_000 });
 
     // 6. Sales: Create GST invoice and mark Issued
     await page.goto('/app/sales');
@@ -116,9 +120,13 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.locator('#inv-cust').fill('Kaveri Mart');
     await page.getByPlaceholder('Item description').first().fill('Packaged Millet Flour');
     await page.getByRole('button', { name: 'Save GST Invoice' }).click();
-    await expect(page.getByText('INV/26-27/001')).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('button', { name: 'Issue' }).first().click();
-    await expect(page.getByText('ISSUED').first()).toBeVisible({ timeout: 15_000 });
+    const invoiceRow = page.locator('tr', { hasText: 'INV/26-27/001' });
+    await expect(invoiceRow.getByText('INV/26-27/001', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(invoiceRow.getByText('DRAFT', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await invoiceRow.getByRole('button', { name: 'Issue', exact: true }).click();
+    await expect(invoiceRow.getByText('ISSUED', { exact: true })).toBeVisible({ timeout: 15_000 });
 
     // 7. Expenses: Record vendor bill
     await page.goto('/app/expenses');
@@ -127,7 +135,10 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.locator('#exp-amt').fill('1200.00');
     await page.locator('#exp-tax').fill('180.00');
     await page.getByRole('button', { name: 'Record Expense' }).click();
-    await expect(page.getByText('EXP/26-27/001')).toBeVisible({ timeout: 15_000 });
+    const expenseRow = page.locator('tr', { hasText: 'EXP/26-27/001' });
+    await expect(expenseRow.getByText('EXP/26-27/001', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
 
     // 8. Credit Intelligence: Record receivable
     await page.goto('/app/credit');
