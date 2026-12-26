@@ -43,13 +43,11 @@ test.describe('Workspace & Admin Route Guards', () => {
 
     expect(failures, `Workspace route failures:\n${failures.join('\n')}`).toEqual([]);
 
-    // Non-admin user must be denied /admin
+    // Non-admin user must be denied /admin in-place
     await page.goto(ADMIN_ROUTE);
-    await expect(page).not.toHaveURL(/^http:\/\/[^/]+\/admin(?:\/)?$/, { timeout: 10_000 }).catch(
-      async () => {
-        await expect(page.locator('main')).toContainText(/admin|restricted|denied|authorized/i);
-      },
-    );
+    await expect(
+      page.getByRole('heading', { name: /Administrator access required/i }),
+    ).toBeVisible({ timeout: 15_000 });
   });
 
   test('allows seeded platform admin into /admin console', async ({ page }) => {

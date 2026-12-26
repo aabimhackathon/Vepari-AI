@@ -19,14 +19,19 @@ test.describe('Public Website Verification', () => {
 
   test('renders homepage with shell navigation, header, footer, and zero runtime errors', async ({
     page,
-  }) => {
+  }, testInfo) => {
     const tracker = attachRuntimeErrorTracker(page);
     await page.goto('/');
 
     await expect(page.locator('main')).toBeVisible();
     await expect(page.locator('main')).not.toBeEmpty();
     await expect(page.locator('footer')).toBeVisible();
-    await expect(page.locator('header, [aria-label="Desktop navigation sidebar"]').first()).toBeVisible();
+    await expect(page.locator('header').first()).toBeVisible();
+    if (testInfo.project.name === 'chromium-mobile') {
+      await expect(page.getByRole('button', { name: 'Open navigation menu' })).toBeVisible();
+    } else {
+      await expect(page.locator('[aria-label="Desktop navigation sidebar"]')).toBeVisible();
+    }
     await assertNoHorizontalOverflow(page, '/');
 
     tracker.assertClean('/');

@@ -23,7 +23,7 @@ const extraArgs = process.argv.slice(2).map((arg) => {
   return arg;
 });
 
-const innerCommand = ['pnpm exec playwright test', ...extraArgs].join(' ');
+const innerCommand = ['corepack pnpm exec playwright test', ...extraArgs].join(' ');
 const firebaseArgs = [
   'emulators:exec',
   '--project',

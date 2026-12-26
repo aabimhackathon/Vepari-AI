@@ -108,10 +108,9 @@ export async function switchCompanyViaSwitcher(
   page: Page,
   legalName: string,
 ): Promise<void> {
-  await page.getByRole('button', { name: 'Switch active company' }).click();
-  await page.getByRole('button', { name: new RegExp(legalName, 'i') }).first().click();
-  await expect(page.getByRole('button', { name: 'Switch active company' })).toContainText(
-    legalName,
-    { timeout: 12_000 },
-  );
+  const switcherBtn = page.getByRole('button', { name: 'Switch active company' });
+  await switcherBtn.click();
+  const dropdown = page.locator('header .spatial-glass-overlay');
+  await dropdown.getByRole('button', { name: new RegExp(legalName, 'i') }).first().click();
+  await expect(switcherBtn).toContainText(legalName, { timeout: 12_000 });
 }

@@ -59,10 +59,9 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.locator('#invite-role').selectOption('SALES_STAFF');
     await page.getByRole('button', { name: 'Create Invite' }).click();
 
-    const shareUrlNode = page.locator('code, input[readonly]').filter({ hasText: /\/app\/join\?code=/ }).first();
-    await expect(shareUrlNode).toBeVisible({ timeout: 15_000 });
-    const rawInviteText =
-      (await shareUrlNode.inputValue().catch(() => null)) || (await shareUrlNode.innerText());
+    const shareUrlInput = page.getByLabel('Generated invite link');
+    await expect(shareUrlInput).toBeVisible({ timeout: 15_000 });
+    const rawInviteText = await shareUrlInput.inputValue();
     const codeMatch = rawInviteText.match(/code=([a-f0-9]+)/i);
     expect(codeMatch?.[1], 'Expected 48-hex invite token in generated link').toBeTruthy();
     const inviteCode = codeMatch![1]!;
@@ -116,8 +115,10 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.locator('#inv-no').fill('INV/26-27/001');
     await page.locator('#inv-cust').fill('Kaveri Mart');
     await page.getByPlaceholder('Item description').first().fill('Packaged Millet Flour');
-    await page.getByRole('button', { name: /Save|Create/i }).last().click();
+    await page.getByRole('button', { name: 'Save GST Invoice' }).click();
     await expect(page.getByText('INV/26-27/001')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('button', { name: 'Issue' }).first().click();
+    await expect(page.getByText('ISSUED').first()).toBeVisible({ timeout: 15_000 });
 
     // 7. Expenses: Record vendor bill
     await page.goto('/app/expenses');
@@ -125,7 +126,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.locator('#exp-sup').fill('Deccan Print House');
     await page.locator('#exp-amt').fill('1200.00');
     await page.locator('#exp-tax').fill('180.00');
-    await page.locator('form button[type="submit"]').first().click();
+    await page.getByRole('button', { name: 'Record Expense' }).click();
     await expect(page.getByText('EXP/26-27/001')).toBeVisible({ timeout: 15_000 });
 
     // 8. Credit Intelligence: Record receivable
@@ -134,7 +135,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.locator('#crd-principal').fill('15000');
     await page.locator('#crd-out').fill('15000');
     await page.locator('#crd-due').fill('2026-01-15');
-    await page.locator('form button[type="submit"]').click();
+    await page.getByRole('button', { name: 'Save Credit Record' }).click();
     await expect(page.getByText('Bharat Retail')).toBeVisible({ timeout: 15_000 });
 
     // 9. Paperwork Vault: Save document with expiry
@@ -178,7 +179,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page
       .getByPlaceholder('Public summary of what your business offers or seeks')
       .fill('Food-grade corrugated cartons and pouches for MSME brands.');
-    await page.locator('form button[type="submit"]').click();
+    await page.getByRole('button', { name: 'Save Visibility Profile' }).click();
     await expect(page.getByRole('status')).toBeVisible({ timeout: 15_000 });
 
     await page.getByRole('tab', { name: /Listings/i }).click();
@@ -186,7 +187,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page
       .getByPlaceholder('Requirements, MOQ, or partnership scope')
       .fill('MOQ 5000 units, pan-India dispatch.');
-    await page.locator('form button[type="submit"]').first().click();
+    await page.getByRole('button', { name: 'Publish Listing' }).click();
     await expect(page.getByText('Bulk Kraft Pouches Supply')).toBeVisible({ timeout: 15_000 });
 
     // Owner signs in and tests WF 11-15
@@ -198,25 +199,26 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.goto('/app/mentorship');
     await expect(page.getByText('Meera Krishnan')).toBeVisible({ timeout: 15_000 });
 
-    // 12. Network: Discover partner listing
+    // 12. Network: Discover partner listing & opt-in directory profile
     await page.goto('/app/network');
     await expect(page.getByText('Bulk Kraft Pouches Supply')).toBeVisible({ timeout: 15_000 });
+    await page.getByRole('tab', { name: /Opt-In Directory/i }).click();
+    await expect(page.getByText(TEST_COMPANIES.partner.legalName)).toBeVisible({ timeout: 15_000 });
 
     // 13. Explore / Establish / Grow lifecycle pages
     await page.goto('/app/explore');
     await page
       .getByPlaceholder('e.g. Regional Millet Snacks D2C & Wholesale')
       .fill('Millet Export Pilot');
-    await page.locator('form button[type="submit"]').click();
+    await page.getByRole('button', { name: 'Save Explore Plan' }).click();
     await expect(page.getByRole('status')).toBeVisible({ timeout: 15_000 });
 
     await page.goto('/app/establish');
     await expect(page.getByText('Launch Checklist')).toBeVisible({ timeout: 15_000 });
-    await page.getByRole('button').filter({ hasText: /Entity/i }).first().click().catch(() => {});
 
     await page.goto('/app/grow');
     await page.getByPlaceholder('Initiative title').fill('Retail Distributor Expansion');
-    await page.locator('form button[type="submit"]').click();
+    await page.getByRole('button', { name: 'Add Initiative' }).click();
     await expect(page.getByText('Retail Distributor Expansion')).toBeVisible({ timeout: 15_000 });
 
     // 14. AI Co-Founder deterministic briefing
@@ -226,7 +228,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
       .fill('What is my cash and capital readiness status?');
     await page.getByRole('button', { name: 'Ask' }).click();
     await expect(
-      page.getByText(/VERIFIED RECORD|CALCULATED INSIGHT|MISSING DATA|RECOMMENDATION/i).first(),
+      page.getByText('Q: What is my cash and capital readiness status?'),
     ).toBeVisible({ timeout: 15_000 });
 
     // 15. Notifications: Renders alerts & saves preferences

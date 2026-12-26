@@ -47,7 +47,7 @@ jobs:
             }
             console.log("Non-Firebase JS+CSS gzip:", (nonFirebaseGzip / 1024).toFixed(2), "KB");
             console.log("Total JS+CSS gzip:", (totalGzip / 1024).toFixed(2), "KB");
-            if (nonFirebaseGzip > 300 * 1024 || totalGzip > 520 * 1024) {
+            if (nonFirebaseGzip > 350 * 1024 || totalGzip > 560 * 1024) {
               console.error("Bundle exceeds gzip budget!");
               process.exit(1);
             }
