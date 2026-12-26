@@ -155,6 +155,7 @@ export default function SalesPage() {
   const handleTransition = async (invId: string, nextStatus: FinancialDocStatus) => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const res = await transitionInvoiceStatus(activeBusinessId, invId, nextStatus);
       if (!res.ok) setError(res.message);
@@ -162,6 +163,12 @@ export default function SalesPage() {
         setNotice(`Invoice updated to ${nextStatus}.`);
         await loadData();
       }
+    } catch (err) {
+      setError(
+        err instanceof Error
+          ? err.message
+          : 'Could not update invoice status. Check role permissions and fiscal period lock.',
+      );
     } finally {
       setBusy(false);
     }

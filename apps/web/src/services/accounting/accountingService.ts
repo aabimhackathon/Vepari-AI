@@ -552,13 +552,22 @@ export async function transitionInvoiceStatus(
   invoiceId: string,
   nextStatus: FinancialDocStatus,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, message: 'Verified authentication is required to update invoice status.' };
+  }
   if (!VALID_ID_REGEX.test(businessId) || !VALID_ID_REGEX.test(invoiceId)) {
     return { ok: false, message: 'Invalid business or invoice ID.' };
   }
   const now = serverNow();
+  const payloadHash = await sha256Hex(
+    JSON.stringify({ businessId, invoiceId, nextStatus, actorUid: user.uid }),
+  );
   return runFirestoreTransaction(`businesses/${businessId}/invoices/${invoiceId}`, async (tx, db) => {
     const ref = doc(db, 'businesses', businessId, 'invoices', invoiceId);
-    const snap = await tx.get(ref);
+    const settingRef = doc(db, 'businesses', businessId, 'settings', 'fiscal_default');
+    const [snap, settingSnap] = await Promise.all([tx.get(ref), tx.get(settingRef)]);
     if (!snap.exists()) {
       return { ok: false as const, message: 'Invoice does not exist.' };
     }
@@ -569,9 +578,45 @@ export async function transitionInvoiceStatus(
         message: `Invalid invoice status transition from ${existingData.status} to ${nextStatus}.`,
       };
     }
+    const periodStatus =
+      (settingSnap.data()?.periodStatus as FiscalPeriodStatus | undefined) ??
+      FiscalPeriodStatus.OPEN;
+    if (nextStatus === 'ISSUED' && periodStatus !== FiscalPeriodStatus.OPEN) {
+      return {
+        ok: false as const,
+        message: `Cannot issue invoice while fiscal period status is ${periodStatus}.`,
+      };
+    }
+    const validated = validateFinancialDocInput({
+      docNo: existingData.docNo,
+      counterpartyName: existingData.counterpartyName,
+      amountPaise: existingData.amountPaise,
+      ...(existingData.taxPaise !== undefined ? { taxPaise: existingData.taxPaise } : {}),
+      status: existingData.status === 'ISSUED' ? 'ISSUED' : 'DRAFT',
+      issueDate: existingData.issueDate,
+    });
+    if (!validated.ok) {
+      return validated;
+    }
     tx.update(ref, {
       status: nextStatus,
       updatedAt: now,
+    });
+    const auditAction =
+      nextStatus === 'ISSUED'
+        ? 'INVOICE_ISSUED'
+        : nextStatus === 'PAID'
+          ? 'INVOICE_PAID'
+          : 'INVOICE_CANCELLED';
+    const activityId = `inv_${invoiceId}_${nextStatus.toLowerCase()}`.slice(0, 128);
+    tx.set(doc(db, 'businesses', businessId, 'activityLogs', activityId), {
+      businessId,
+      actorUid: user.uid,
+      action: auditAction,
+      entityType: 'Invoice',
+      entityId: invoiceId,
+      payloadHash,
+      createdAt: now,
     });
     return { ok: true as const };
   });

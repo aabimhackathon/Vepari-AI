@@ -376,6 +376,33 @@ test('H/K/T. direct balance tampering, ledger entry mutation, notifications forg
 test('L/M. issued invoices and expenses freeze financial fields and lock PAID/CANCELLED terminally', async () => {
   const salesDb = dbFor(testEnv, ACTORS.salesA);
   const caDb = dbFor(testEnv, ACTORS.accountantA);
+  const supportDb = dbFor(testEnv, ACTORS.supportA);
+
+  // Authorized SALES_STAFF can create DRAFT and transition DRAFT -> ISSUED; unauthorized roles denied
+  await assertSucceeds(
+    setDoc(
+      doc(salesDb, 'businesses', BIZ_A, 'invoices', 'inv-draft-1'),
+      makeFinancialDoc(BIZ_A, 'INV/26-27/0010', { status: 'DRAFT' }),
+    ),
+  );
+  await assertFails(
+    updateDoc(doc(supportDb, 'businesses', BIZ_A, 'invoices', 'inv-draft-1'), {
+      status: 'ISSUED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(caDb, 'businesses', BIZ_A, 'invoices', 'inv-draft-1'), {
+      status: 'ISSUED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(salesDb, 'businesses', BIZ_A, 'invoices', 'inv-draft-1'), {
+      status: 'ISSUED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
 
   // Cannot edit amountPaise or docNo on ISSUED invoice
   await assertFails(

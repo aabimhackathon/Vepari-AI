@@ -20,6 +20,7 @@ import {
   computeAgeingBuckets,
   createLedgerAccount,
   reversePostedVoucher,
+  transitionInvoiceStatus,
 } from '../apps/web/src/services/accounting/accountingService.ts';
 import {
   computeFiscalYearCode,
@@ -1085,6 +1086,36 @@ test('Stage 12: AI Co-Founder enforces anti-hallucination MISSING_DATA and stric
   assert.equal(ownerAns.tier, 'CALCULATED_INSIGHT');
   assert.ok(ownerAns.answer.includes('500.00'));
 });
+
+test('Stage 18D: GST invoice lifecycle transitions, integer-paise GST math, RBAC gating, and document ID attachment', async () => {
+  const totals = computeInvoiceTotalsPaise([
+    { description: 'Packaged Millet Flour', quantity: 1, unitPricePaise: 100000, gstRateBps: 1800 },
+  ]);
+  assert.equal(totals.subtotalPaise, 100000);
+  assert.equal(totals.taxPaise, 18000);
+  assert.equal(totals.totalPaise, 118000);
+
+  assert.equal(canTransitionFinancialDocStatus('DRAFT', 'ISSUED'), true);
+  assert.equal(canTransitionFinancialDocStatus('ISSUED', 'PAID'), true);
+  assert.equal(canTransitionFinancialDocStatus('ISSUED', 'DRAFT'), false);
+  assert.equal(canTransitionFinancialDocStatus('PAID', 'CANCELLED'), false);
+
+  assert.ok(ROLE_MODULE_PERMISSIONS[VepariRoleCode.OWNER].includes('INVOICE_WRITE'));
+  assert.ok(ROLE_MODULE_PERMISSIONS[VepariRoleCode.FINANCE_MGR].includes('INVOICE_WRITE'));
+  assert.ok(ROLE_MODULE_PERMISSIONS[VepariRoleCode.SALES_STAFF].includes('INVOICE_WRITE'));
+  assert.equal(ROLE_MODULE_PERMISSIONS[VepariRoleCode.SUPPORT_AGENT].includes('INVOICE_WRITE'), false);
+  assert.equal(ROLE_MODULE_PERMISSIONS[VepariRoleCode.ACCOUNTANT_CA].includes('INVOICE_WRITE'), false);
+
+  const unauthTransition = await transitionInvoiceStatus('biz-1', 'inv-1', 'ISSUED');
+  assert.equal(unauthTransition.ok, false);
+
+  const firestoreHelperSrc = fs.readFileSync(
+    new URL('../apps/web/src/lib/firebase/firestore.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(firestoreHelperSrc, /id:\s*d\.id/);
+});
+
 
 
 

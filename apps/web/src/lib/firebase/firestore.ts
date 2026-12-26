@@ -70,7 +70,9 @@ export async function listCollectionBounded<T>(
   try {
     const q = query(collection(db, collectionPath), ...constraints, limit(safeLimit + 1));
     const snapshot = await getDocs(q);
-    const docs = snapshot.docs.slice(0, safeLimit).map((d) => d.data() as T);
+    const docs = snapshot.docs
+      .slice(0, safeLimit)
+      .map((d) => ({ ...(d.data() as Record<string, unknown>), id: d.id }) as T);
     return {
       items: docs,
       hasMore: snapshot.docs.length > safeLimit,

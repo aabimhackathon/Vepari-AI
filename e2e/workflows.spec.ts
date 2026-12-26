@@ -78,9 +78,11 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page.goto('/app/paperwork');
     await expect(page.getByText('Primary Only GST CERT')).toHaveCount(0);
 
-    // SUPPORT_AGENT cannot create invites on /app/team
+    // SUPPORT_AGENT cannot create invites on /app/team or create/issue GST invoices on /app/sales
     await page.goto('/app/team');
     await expect(page.locator('#invite-email')).toHaveCount(0);
+    await page.goto('/app/sales');
+    await expect(page.getByRole('tab', { name: 'New GST Invoice' })).toHaveCount(0);
 
     tracker.assertClean('WF 1-4 onboarding/isolation/invite/RBAC');
   });
@@ -113,7 +115,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
     });
     await expect(voucherRow.getByText('POSTED', { exact: true })).toBeVisible({ timeout: 15_000 });
 
-    // 6. Sales: Create GST invoice and mark Issued
+    // 6. Sales: Create GST invoice, verify totals, issue it, and confirm persistence across reload
     await page.goto('/app/sales');
     await page.getByRole('tab', { name: 'New GST Invoice' }).click();
     await page.locator('#inv-no').fill('INV/26-27/001');
@@ -124,9 +126,43 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await expect(invoiceRow.getByText('INV/26-27/001', { exact: true })).toBeVisible({
       timeout: 15_000,
     });
+    await expect(invoiceRow.getByText('Kaveri Mart', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(invoiceRow.getByText('₹180.00', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(invoiceRow.getByText('₹1,180.00', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
     await expect(invoiceRow.getByText('DRAFT', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(invoiceRow.getByRole('button', { name: 'Print', exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
     await invoiceRow.getByRole('button', { name: 'Issue', exact: true }).click();
     await expect(invoiceRow.getByText('ISSUED', { exact: true })).toBeVisible({ timeout: 15_000 });
+    await expect(invoiceRow.getByRole('button', { name: 'Mark Paid', exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(invoiceRow.getByRole('button', { name: 'Issue', exact: true })).toHaveCount(0);
+
+    await page.reload({ waitUntil: 'domcontentloaded' });
+    const reloadedInvoiceRow = page.locator('tr', { hasText: 'INV/26-27/001' });
+    await expect(reloadedInvoiceRow.getByText('INV/26-27/001', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(reloadedInvoiceRow.getByText('ISSUED', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(reloadedInvoiceRow.getByText('₹1,180.00', { exact: true })).toBeVisible({
+      timeout: 15_000,
+    });
+    await expect(reloadedInvoiceRow.getByRole('button', { name: 'Issue', exact: true })).toHaveCount(
+      0,
+    );
+    await expect(
+      reloadedInvoiceRow.getByRole('button', { name: 'Print', exact: true }),
+    ).toBeVisible({ timeout: 15_000 });
 
     // 7. Expenses: Record vendor bill
     await page.goto('/app/expenses');
