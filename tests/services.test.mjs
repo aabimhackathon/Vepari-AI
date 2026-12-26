@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import fs from 'node:fs';
 import test from 'node:test';
 import { FiscalPeriodStatus } from '../packages/accounting-core/dist/index.js';
 import {
@@ -16,7 +17,14 @@ import {
   validateFinancialDocInput,
 } from '../apps/web/src/services/accounting/accountingDomain.ts';
 import { createLedgerAccount, reversePostedVoucher } from '../apps/web/src/services/accounting/accountingService.ts';
-import { submitPublicEnquiry } from '../apps/web/src/services/enquiries/enquiryService.ts';
+import {
+  clearSessionEnquiryCache,
+  computeEnquiryDedupeHash,
+  ENQUIRY_DEDUPE_STORAGE_KEY,
+  isSessionDuplicate,
+  markSessionSubmitted,
+  submitPublicEnquiry,
+} from '../apps/web/src/services/enquiries/enquiryService.ts';
 import {
   canTransitionEnquiryStatus,
   ENQUIRY_REFERENCE_REGEX,
@@ -31,7 +39,16 @@ import {
 import { validateSafeNotificationPayload } from '../apps/web/src/services/notifications/notificationValidation.ts';
 import { sanitizeAnalyticsParams } from '../apps/web/src/lib/firebase/analyticsSanitizer.ts';
 import { assertOnlineForWrite } from '../apps/web/src/lib/firebase/firestore.ts';
-import { isFirebaseUnavailableError } from '../apps/web/src/lib/firebase/firebaseErrors.ts';
+import {
+  buildFirestoreErrorInfo,
+  isFirebaseUnavailableError,
+  OperationType,
+  redactPotentialPii,
+} from '../apps/web/src/lib/firebase/firebaseErrors.ts';
+import {
+  isDemoFirebaseProjectId,
+  resolveFirebaseRuntimeConfig,
+} from '../apps/web/src/lib/firebase/config.ts';
 
 test('integer paise conversion prevents floating-point drift', () => {
   assert.equal(rupeesToPaise(19.99), 1999);
@@ -374,4 +391,233 @@ test('Phase 3 regression: offline fast-fail guard prevents hanging writes and tr
     });
   }
 });
+
+test('Phase 5A: production Firebase config enforces fail-safe env, rejects demo-* and emulators, and preserves dev mode', () => {
+  const validConfig = {
+    projectId: 'vepari-prod-check',
+    appId: '1:123456789:web:abcdef123456',
+    apiKey: 'public-web-key-placeholder',
+    authDomain: 'vepari-prod-check.firebaseapp.com',
+    firestoreDatabaseId: 'ai-studio-named-db-id',
+  };
+
+  const prod = resolveFirebaseRuntimeConfig(validConfig, { VITE_FIREBASE_ENV: 'production' });
+  assert.equal(prod.environment, 'production');
+  assert.equal(prod.isConfigured, true);
+  assert.equal(prod.firestoreDatabaseId, 'ai-studio-named-db-id');
+
+  // Unset VITE_FIREBASE_ENV in a Vite production build MUST resolve to production (never silently fall back to development).
+  const inferredProd = resolveFirebaseRuntimeConfig(validConfig, { PROD: true, MODE: 'production' });
+  assert.equal(inferredProd.environment, 'production');
+
+  // Production rejects demo-* project IDs (including via inferred production mode).
+  assert.equal(isDemoFirebaseProjectId('demo-vepari-ai'), true);
+  assert.equal(isDemoFirebaseProjectId('DEMO-test'), true);
+  assert.equal(isDemoFirebaseProjectId('gen-lang-client-0356651259'), false);
+  assert.throws(
+    () =>
+      resolveFirebaseRuntimeConfig(
+        { ...validConfig, projectId: 'demo-vepari-ai' },
+        { PROD: true, MODE: 'production' },
+      ),
+    /demo project ID/i,
+  );
+
+  // Production rejects emulator flags.
+  assert.throws(
+    () =>
+      resolveFirebaseRuntimeConfig(validConfig, {
+        VITE_FIREBASE_ENV: 'production',
+        VITE_FIREBASE_USE_EMULATORS: 'true',
+      }),
+    /emulators cannot be enabled in production/i,
+  );
+
+  // Production rejects missing or placeholder fields clearly.
+  assert.throws(
+    () =>
+      resolveFirebaseRuntimeConfig(
+        { ...validConfig, projectId: 'remixed-project-id', authDomain: '' },
+        { VITE_FIREBASE_ENV: 'production' },
+      ),
+    /projectId.*authDomain/,
+  );
+
+  // Invalid VITE_FIREBASE_ENV fails loudly.
+  assert.throws(
+    () => resolveFirebaseRuntimeConfig(validConfig, { VITE_FIREBASE_ENV: 'staging' }),
+    /Invalid VITE_FIREBASE_ENV/i,
+  );
+
+  // Development and emulator configurations continue functioning.
+  const devEmulator = resolveFirebaseRuntimeConfig(
+    { ...validConfig, projectId: 'demo-vepari-ai' },
+    { VITE_FIREBASE_ENV: 'development', VITE_FIREBASE_USE_EMULATORS: 'true' },
+  );
+  assert.equal(devEmulator.environment, 'development');
+  assert.equal(devEmulator.useEmulators, true);
+  assert.equal(devEmulator.projectId, 'demo-vepari-ai');
+});
+
+test('Phase 5A: enquiry dedupe persists SHA-256 hashes in sessionStorage without PII and falls back safely', async () => {
+  const originalStorage = globalThis.sessionStorage;
+  const store = new Map();
+  const mockSessionStorage = {
+    getItem: (key) => (store.has(key) ? store.get(key) : null),
+    setItem: (key, value) => store.set(key, String(value)),
+    removeItem: (key) => store.delete(key),
+    clear: () => store.clear(),
+    key: () => null,
+    get length() {
+      return store.size;
+    },
+  };
+
+  Object.defineProperty(globalThis, 'sessionStorage', {
+    configurable: true,
+    value: mockSessionStorage,
+  });
+
+  try {
+    clearSessionEnquiryCache();
+    const dedupeHash = await computeEnquiryDedupeHash({
+      channel: 'GENERAL',
+      topic: 'Product Demo',
+      senderName: 'Priya Sharma',
+      senderEmail: 'priya@example.com',
+      message: 'Please share details on Vepari AI launch timelines.',
+      consentGiven: true,
+      consentVersion: '2026-04-dpdp',
+    });
+
+    const t0 = 1_700_000_000_000;
+    assert.equal(isSessionDuplicate(dedupeHash, t0), false);
+    markSessionSubmitted(dedupeHash, t0);
+    assert.equal(isSessionDuplicate(dedupeHash, t0 + 1_000), true);
+    // Expires after 24 hours.
+    assert.equal(isSessionDuplicate(dedupeHash, t0 + 24 * 60 * 60 * 1000 + 1), false);
+
+    // Non-SHA-256 keys are ignored.
+    markSessionSubmitted('not-a-sha256', t0);
+    const persisted = store.get(ENQUIRY_DEDUPE_STORAGE_KEY) ?? '';
+    assert.ok(persisted.includes(dedupeHash));
+    assert.ok(!persisted.includes('not-a-sha256'));
+    assert.ok(!persisted.includes('priya@example.com'));
+    assert.ok(!persisted.includes('Priya Sharma'));
+    assert.ok(!persisted.includes('launch timelines'));
+
+    // Restricted/throwing sessionStorage falls back safely to in-memory cache.
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: {
+        getItem: () => {
+          throw new Error('SecurityError');
+        },
+        setItem: () => {
+          throw new Error('QuotaExceededError');
+        },
+        removeItem: () => {
+          throw new Error('SecurityError');
+        },
+      },
+    });
+    clearSessionEnquiryCache();
+    assert.equal(isSessionDuplicate(dedupeHash, t0), false);
+    markSessionSubmitted(dedupeHash, t0);
+    assert.equal(isSessionDuplicate(dedupeHash, t0 + 100), true);
+  } finally {
+    clearSessionEnquiryCache();
+    Object.defineProperty(globalThis, 'sessionStorage', {
+      configurable: true,
+      value: originalStorage,
+    });
+  }
+});
+
+test('Phase 5A: Firestore error diagnostics redact emails, tokens, and production UIDs while preserving codes', () => {
+  const fakeAuth = {
+    currentUser: {
+      uid: 'uid-sensitive-123',
+      email: 'founder@example.com',
+      emailVerified: true,
+      isAnonymous: false,
+      tenantId: 'tenant-1',
+      providerData: [{ providerId: 'google.com', email: 'founder@example.com' }],
+    },
+  };
+  const err = Object.assign(
+    new Error('Denied for founder@example.com with Bearer eyJhbGciOiJIUzI1NiJ9.abc.def'),
+    { code: 'permission-denied' },
+  );
+
+  const prodInfo = buildFirestoreErrorInfo(
+    err,
+    OperationType.WRITE,
+    'businesses/biz1/transactions/tx1',
+    fakeAuth,
+    { isProduction: true },
+  );
+  const prodSerialized = JSON.stringify(prodInfo);
+  assert.equal(prodInfo.code, 'permission-denied');
+  assert.equal(prodInfo.operationType, OperationType.WRITE);
+  assert.equal(prodInfo.path, 'businesses/biz1/transactions/tx1');
+  assert.equal(prodInfo.authInfo.authenticated, true);
+  assert.equal(prodInfo.authInfo.emailVerified, true);
+  assert.deepEqual(prodInfo.authInfo.providerInfo, [{ providerId: 'google.com' }]);
+  assert.ok(!prodSerialized.includes('founder@example.com'));
+  assert.ok(!prodSerialized.includes('uid-sensitive-123'));
+  assert.ok(!prodSerialized.includes('tenant-1'));
+  assert.ok(!prodSerialized.includes('eyJhbGciOiJIUzI1NiJ9'));
+
+  const devInfo = buildFirestoreErrorInfo(
+    err,
+    OperationType.GET,
+    'businesses/biz1/accounts',
+    fakeAuth,
+    { isProduction: false },
+  );
+  assert.equal(devInfo.authInfo.userId, 'uid-sensitive-123');
+  assert.ok(!JSON.stringify(devInfo).includes('founder@example.com'));
+  assert.equal(
+    redactPotentialPii('Contact user@domain.in with Bearer secret123'),
+    'Contact [REDACTED_EMAIL] with Bearer [REDACTED]',
+  );
+});
+
+test('Phase 5A: firestore.indexes.json and firebase.json hosting headers are valid and consistent', () => {
+  const firebaseJson = JSON.parse(fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const indexesPath = new URL(`../${firebaseJson.firestore.indexes}`, import.meta.url);
+  const indexesJson = JSON.parse(fs.readFileSync(indexesPath, 'utf8'));
+
+  assert.ok(Array.isArray(indexesJson.indexes));
+  assert.equal(indexesJson.indexes.length, 12);
+  assert.ok(Array.isArray(indexesJson.fieldOverrides));
+
+  for (const idx of indexesJson.indexes) {
+    assert.equal(idx.queryScope, 'COLLECTION');
+    assert.ok(typeof idx.collectionGroup === 'string' && idx.collectionGroup.length > 0);
+    assert.ok(Array.isArray(idx.fields) && idx.fields.length >= 2);
+    for (const f of idx.fields) {
+      assert.ok(f.order === 'ASCENDING' || f.order === 'DESCENDING');
+    }
+  }
+
+  const headerRule = firebaseJson.hosting.headers.find((h) => h.source === '**');
+  assert.ok(headerRule, 'Expected catch-all hosting header rule');
+  const keys = new Set(headerRule.headers.map((h) => h.key));
+  for (const required of [
+    'Strict-Transport-Security',
+    'X-Content-Type-Options',
+    'Referrer-Policy',
+    'Permissions-Policy',
+    'Content-Security-Policy-Report-Only',
+  ]) {
+    assert.ok(keys.has(required), `Missing hosting security header: ${required}`);
+  }
+  assert.ok(
+    firebaseJson.hosting.rewrites.some((r) => r.source === '**' && r.destination === '/index.html'),
+    'SPA rewrite must be preserved',
+  );
+});
+
 

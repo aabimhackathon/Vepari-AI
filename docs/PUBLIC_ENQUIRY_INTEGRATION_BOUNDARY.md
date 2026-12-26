@@ -1,53 +1,42 @@
-# Public Enquiry Integration Boundary & Production Security Headers
+# Public Enquiry Integration Boundary & Hosting Security Headers
 
-> Status: **Documentation only** — no server-side enquiry submission endpoint is active on the current static public website.
+> Status: **Active Firebase Spark client-side intake** — public enquiries persist directly to Cloud Firestore (`publicEnquiries/{referenceCode}`) under hardened Security Rules, with honest fallback to a sanitised `mailto:` draft when Firestore is unavailable or offline. **No automated server-side email dispatch exists on the Spark plan.**
 
 ## 1. Current Public Form Behaviour
 
-All public contact routes (`/contact`, `/contact/general`, `/contact/partnerships`, `/contact/media`, and `/contact/support`) validate input strictly in the browser and prepare a sanitised `mailto:` draft addressed to `aabim.hackathon@gmail.com`. No network request is made and no personal data is transmitted or stored automatically.
+All public contact routes (`/contact`, `/contact/general`, `/contact/partnerships`, `/contact/media`, and `/contact/support`) use `apps/web/src/services/enquiries/enquiryService.ts` and `enquiryValidation.ts`:
 
-Client-side safeguards already implemented:
-- Required field checks (`name >= 2`, RFC-style email format, `message >= 15`, explicit consent checkbox).
-- Maximum input lengths (`name <= 120`, `email <= 180`, `message <= 2000`).
-- ASCII control-character stripping before encoding `mailto:` subject and body parameters.
-- Hidden honeypot field (`name="website"`, `tabIndex={-1}`, `aria-hidden="true"`) prepared for spam filtering once a backend exists.
-- Accessible error announcements (`aria-invalid`, `aria-describedby`, `role="alert"`, `role="status"`).
+1. **Client-side validation & sanitisation**
+   - Allowlisted `channel` values (`GENERAL`, `PARTNERSHIPS`, `MEDIA`, `SUPPORT`).
+   - Required field checks (`topic >= 2`, `name >= 2`, RFC-style email format, `message >= 15`, explicit consent checkbox with `consentVersion: "2026-04-dpdp"`).
+   - Maximum lengths (`topic <= 120`, `name <= 120`, `email <= 180`, `message <= 2000`).
+   - ASCII control-character stripping via `sanitizeSingleLine` / `sanitizeMultiline`.
+   - Hidden honeypot field (`name="website"`, `tabIndex={-1}`, `aria-hidden="true"`).
+   - Accessible error announcements (`aria-invalid`, `aria-describedby`, `role="alert"`, `role="status"`).
+2. **Persistence & Honest Response Semantics**
+   - Valid submissions write directly to `publicEnquiries/{referenceCode}` with `status: "NEW"` and server timestamps.
+   - Reference codes (`VEP-ENQ-YYYY-XXXXXX`) are returned only after Firestore confirms persistence.
+   - `emailNotificationStatus` is always reported honestly as `'NOT_CONFIGURED'` because Spark has no trusted server or Cloud Functions for automated email delivery.
+   - When Firestore is unconfigured, offline, or rejects a write, nothing is marked as submitted and a sanitised `mailto:` draft fallback is offered.
+3. **Client-Side Duplicate Protection (NOT Server-Side Rate Limiting)**
+   - Computes a SHA-256 `dedupeHash` from normalized channel, email, topic, and message.
+   - Stores **only** `{ [dedupeHash]: timestampMs }` in `sessionStorage` under `vepari:enquiry_dedupe_v1` (24-hour TTL, capped at 25 entries, no raw enquiry contents or PII stored).
+   - Safely degrades to an in-memory `Map` fallback if `sessionStorage` is unavailable, corrupted, or throws `SecurityError`/`QuotaExceededError`.
+   - **Important Spark limitation**: Client-side deduplication prevents accidental double-submissions within a browser session; it is **not** server-side or cross-visitor IP rate limiting. Pair with Firebase App Check (reCAPTCHA v3) once configured in the Firebase Console.
+4. **Admin Triage Boundary**
+   - Public callers have create-only access to `publicEnquiries`. Reads and status transitions (`NEW → REVIEWED → RESPONDED → ARCHIVED`) require verified Firebase Auth plus a Console-managed `/admins/{uid}` marker with `ENQUIRY_MANAGER` or `SUPER_ADMIN` role.
+5. **Privacy & Error Logging**
+   - Production Firestore error diagnostics (`apps/web/src/lib/firebase/firebaseErrors.ts`) omit email addresses, provider emails, tokens, and user IDs while retaining error codes, operation types, and paths.
+   - Forms advise visitors not to submit PAN, Aadhaar, GSTIN certificates, bank statements, or credentials.
 
-## 2. Future Server-Side Enquiry Endpoint Contract
+## 2. Firebase Hosting Security Headers (`/firebase.json`)
 
-When a verified backend endpoint is approved for public launch (for example `POST /api/public/enquiries`):
+The following headers are configured in `/firebase.json` under `hosting.headers` for `"source": "**"` (**repository-configured; not yet deployed**):
 
-1. **Request Schema & Validation**
-   - Strictly validate JSON content type and body size (`<= 16 KB`).
-   - Allowlist `channel` values (`general`, `partnerships`, `media`, `support`) and `topic` values.
-   - Re-validate `name`, `email`, `message`, and `consent === true` server-side (never trust client checks).
-   - Reject submissions where the honeypot field is non-empty.
-2. **Abuse & Spam Protection**
-   - Enforce per-IP and per-email rate limiting (e.g., 5 requests / 15 minutes with `429 Retry-After`).
-   - Verify `Origin` matches the owner-verified production domain.
-   - Add an accessible, privacy-respecting challenge mechanism only if abuse metrics warrant it.
-3. **Privacy & Data Handling**
-   - Do not log raw message bodies or full email addresses in application logs.
-   - Warn users against submitting PAN, Aadhaar, GSTIN certificates, bank statements, or credentials.
-   - Store only minimal fields (`channel`, `topic`, `received_at`, `consent_version`, encrypted/access-controlled contact details) with an owner-approved retention and deletion schedule.
-4. **Safe Response Semantics**
-   - Return generic acknowledgement text with a ticket reference only after persistence succeeds.
-   - Never expose internal stack traces, email server errors, or database details to public callers.
+- `Strict-Transport-Security: max-age=31536000; includeSubDomains`
+- `X-Content-Type-Options: nosniff`
+- `Referrer-Policy: strict-origin-when-cross-origin`
+- `Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()`
+- `Content-Security-Policy-Report-Only`: Permits `'self'`, Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`), inline SVG data URL textures (`img-src 'self' data: https:`), Firebase Auth popups (`apis.google.com`, `accounts.google.com`, `gen-lang-client-0356651259.firebaseapp.com`), Firestore HTTP/WebSocket APIs, Firebase SDK telemetry/config endpoints, reCAPTCHA v3 (`www.google.com`, `www.gstatic.com`, `recaptcha.google.com`), and Google Analytics for Firebase (`www.google-analytics.com`, `www.googletagmanager.com`). Starts in **Report-Only** mode so violations can be reviewed before enforcing.
 
-## 3. Recommended Production HTTP Security Headers
-
-Static frontend HTML/JS cannot enforce transport or framing policies directly. Configure these headers at the hosting CDN or reverse proxy once the verified production domain is connected:
-
-```text
-Strict-Transport-Security: max-age=31536000; includeSubDomains
-X-Content-Type-Options: nosniff
-Referrer-Policy: strict-origin-when-cross-origin
-Permissions-Policy: camera=(), microphone=(), geolocation=(), interest-cohort=()
-```
-
-For `Content-Security-Policy`, test in `Content-Security-Policy-Report-Only` first to ensure compatibility with Google Fonts (`fonts.googleapis.com`, `fonts.gstatic.com`) and the inline JSON-LD script injected by `SeoHead.tsx`:
-
-```text
-Content-Security-Policy-Report-Only: default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'self'; form-action 'self' mailto:; frame-ancestors 'self'
-```
-*(Adjust `frame-ancestors` and `img-src` based on deployment hosting requirements.)*
+*(Pending owner action: once the verified production domain is confirmed, replace `https://YOUR-VERIFIED-DOMAIN.example` in `/public/robots.txt` and `/public/sitemap.xml`, add the domain to Firebase Auth Authorized Domains, and verify CSP reports before switching from Report-Only to enforcing.)*

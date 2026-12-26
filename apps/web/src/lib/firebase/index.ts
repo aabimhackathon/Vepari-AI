@@ -1,4 +1,10 @@
-export { getFirebaseRuntimeConfig, type FirebaseRuntimeConfig } from './config.ts';
+export {
+  getFirebaseRuntimeConfig,
+  isDemoFirebaseProjectId,
+  resolveFirebaseRuntimeConfig,
+  type FirebaseRuntimeConfig,
+  type RawFirebaseAppletConfig,
+} from './config.ts';
 export {
   getFirebaseApp,
   getFirebaseAuth,
@@ -13,6 +19,7 @@ export {
   mapFirebaseAuthError,
   mapFirestoreError,
   OperationType,
+  redactPotentialPii,
   type FirestoreErrorInfo,
   type MappedFirebaseError,
 } from './firebaseErrors.ts';

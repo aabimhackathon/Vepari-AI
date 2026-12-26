@@ -9,7 +9,7 @@
     "pnpm": ">=10.0.0"
   },
   "scripts": {
-    "dev": "corepack pnpm --filter @vepari/web dev",
+    "dev": "corepack pnpm --filter \"./packages/*\" build && corepack pnpm --filter @vepari/web dev",
     "build": "corepack pnpm --filter \"./packages/*\" build && corepack pnpm --filter @vepari/web build",
     "lint": "corepack pnpm -r lint && eslint firestore.rules",
     "lint:rules": "corepack pnpm exec eslint firestore.rules",

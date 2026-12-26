@@ -36,6 +36,18 @@
 3. Set `VITE_FIREBASE_ENABLE_APP_CHECK=true`.
 4. Leave enforcement in monitor mode until verified, then enforce.
 
-### F. Register Future Mobile Apps
+### F. Deploy Firestore Composite Indexes (Pending Owner Review)
+- `/firestore.indexes.json` defines 12 `COLLECTION`-scoped composite indexes covering `publicAnnouncements`, `publicResources`, `publicEnquiries`, `transactions`, `ledgerEntries`, and `creditRecords`.
+- Review and deploy them manually after Phase 5 approval: `firebase deploy --only firestore:indexes --project gen-lang-client-0356651259`.
+
+### G. Production Environment & Security Headers
+- Set `VITE_FIREBASE_ENV="production"` for production builds. Even when unset, Vite production builds resolve fail-safely to `production`, rejecting `demo-*` project IDs, placeholder/missing config fields, and `VITE_FIREBASE_USE_EMULATORS="true"`.
+- `/firebase.json` configures `Strict-Transport-Security`, `X-Content-Type-Options`, `Referrer-Policy`, `Permissions-Policy`, and `Content-Security-Policy-Report-Only`. Monitor browser violation reports before enforcing CSP.
+
+### H. Pending Verified Production Domain
+- Keep `https://YOUR-VERIFIED-DOMAIN.example` in `/public/robots.txt` and `/public/sitemap.xml` until the owner confirms the live production domain.
+- Once confirmed: update those two files, add the domain to **Authentication → Settings → Authorized domains**, and verify reCAPTCHA v3 allowed domains.
+
+### I. Register Future Mobile Apps
 - Android (bare React Native): Add package name, SHA-1/SHA-256 fingerprints, download `google-services.json` (never commit secrets). See `FIREBASE_ANDROID_INTEGRATION.md`.
 - iOS (bare React Native): Add bundle ID, download `GoogleService-Info.plist`, configure APNs key for FCM. See `FIREBASE_IOS_INTEGRATION.md`.

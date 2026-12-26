@@ -1,6 +1,8 @@
 # Phase 4 API Contracts & Private Admin Boundary
 
-All routes sit under the existing NestJS global prefix `/api/v1`.
+> **SUPERSEDED (Historical Reference Only):** The NestJS `/api/v1` backend, MySQL, Prisma, and `ADMIN_TOKEN_SECRET` flow documented below were removed during the Firebase-only Spark migration. See `/docs/FIREBASE_ARCHITECTURE.md` and `/docs/PUBLIC_ENQUIRY_INTEGRATION_BOUNDARY.md` for the active architecture.
+
+All routes previously sat under the legacy NestJS global prefix `/api/v1`.
 
 ## Public Endpoints (No Auth Required)
 

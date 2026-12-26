@@ -10,18 +10,18 @@ export enum OperationType {
 }
 
 export interface FirestoreErrorInfo {
+  readonly code: string;
   readonly error: string;
   readonly operationType: OperationType;
   readonly path: string | null;
   readonly authInfo: {
+    readonly authenticated: boolean;
     readonly userId?: string | null;
-    readonly email?: string | null;
     readonly emailVerified?: boolean | null;
     readonly isAnonymous?: boolean | null;
     readonly tenantId?: string | null;
     readonly providerInfo?: readonly {
       readonly providerId?: string | null;
-      readonly email?: string | null;
     }[];
   };
 }
@@ -125,28 +125,78 @@ export function mapFirestoreError(error: unknown): MappedFirebaseError {
   };
 }
 
+const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
+const JWT_PATTERN = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
+const BEARER_PATTERN = /Bearer\s+\S+/gi;
+
+function isProductionRuntime(): boolean {
+  const env = ((import.meta as { env?: Record<string, unknown> }).env ?? {}) as Record<
+    string,
+    unknown
+  >;
+  const firebaseEnv = String(env.VITE_FIREBASE_ENV ?? '').trim().toLowerCase();
+  const mode = String(env.MODE ?? '').trim().toLowerCase();
+  const proc = (globalThis as { process?: { env?: Record<string, string | undefined> } }).process;
+  const nodeEnv = proc?.env?.NODE_ENV?.trim().toLowerCase() ?? '';
+  return (
+    firebaseEnv === 'production' ||
+    env.PROD === true ||
+    mode === 'production' ||
+    nodeEnv === 'production'
+  );
+}
+
+export function redactPotentialPii(message: string): string {
+  return message
+    .replace(BEARER_PATTERN, 'Bearer [REDACTED]')
+    .replace(JWT_PATTERN, '[REDACTED_TOKEN]')
+    .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]');
+}
+
 export function buildFirestoreErrorInfo(
   error: unknown,
   operationType: OperationType,
   path: string | null,
   auth: Auth | null,
+  options: { readonly isProduction?: boolean } = {},
 ): FirestoreErrorInfo {
+  const isProd = options.isProduction ?? isProductionRuntime();
   const currentUser = auth?.currentUser;
+  const code = extractFirebaseErrorCode(error);
+  const rawMessage = error instanceof Error ? error.message : String(error);
+  const safeError = redactPotentialPii(rawMessage);
+  const providerInfo =
+    currentUser?.providerData?.map((provider) => ({
+      providerId: provider.providerId,
+    })) ?? [];
+
+  if (isProd) {
+    return {
+      code,
+      error: safeError,
+      operationType,
+      path,
+      authInfo: {
+        authenticated: Boolean(currentUser),
+        emailVerified: currentUser?.emailVerified ?? null,
+        isAnonymous: currentUser?.isAnonymous ?? null,
+        providerInfo,
+      },
+    };
+  }
+
   return {
-    error: error instanceof Error ? error.message : String(error),
+    code,
+    error: safeError,
     operationType,
     path,
     authInfo: {
+      authenticated: Boolean(currentUser),
       userId: currentUser?.uid ?? null,
-      email: currentUser?.email ?? null,
       emailVerified: currentUser?.emailVerified ?? null,
       isAnonymous: currentUser?.isAnonymous ?? null,
       tenantId: currentUser?.tenantId ?? null,
-      providerInfo:
-        currentUser?.providerData?.map((provider) => ({
-          providerId: provider.providerId,
-          email: provider.email,
-        })) ?? [],
+      providerInfo,
     },
   };
 }

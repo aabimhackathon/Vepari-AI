@@ -64,7 +64,87 @@ export type EnquirySubmitResult =
       readonly message: string;
     };
 
-const recentSubmissionCache = new Map<string, number>();
+/**
+ * Client-side accidental duplicate-submission protection only (NOT server-side or
+ * cross-visitor rate limiting). Stores only SHA-256 dedupe hashes and timestamps
+ * in sessionStorage — never raw enquiry contents or personal data.
+ */
+export const ENQUIRY_DEDUPE_STORAGE_KEY = 'vepari:enquiry_dedupe_v1';
+const ENQUIRY_DEDUPE_TTL_MS = 24 * 60 * 60 * 1000;
+const MAX_DEDUPE_ENTRIES = 25;
+const SHA256_HEX_REGEX = /^[a-f0-9]{64}$/;
+
+const memoryFallbackCache = new Map<string, number>();
+
+function getSafeSessionStorage(): Storage | null {
+  try {
+    const storage = (globalThis as { sessionStorage?: Storage }).sessionStorage;
+    if (!storage || typeof storage.getItem !== 'function' || typeof storage.setItem !== 'function') {
+      return null;
+    }
+    return storage;
+  } catch {
+    return null;
+  }
+}
+
+function pruneDedupeEntries(entries: Map<string, number>, nowMs: number): Map<string, number> {
+  const valid = [...entries.entries()]
+    .filter(
+      ([hash, timestamp]) =>
+        SHA256_HEX_REGEX.test(hash) &&
+        Number.isFinite(timestamp) &&
+        timestamp > 0 &&
+        nowMs - timestamp < ENQUIRY_DEDUPE_TTL_MS,
+    )
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, MAX_DEDUPE_ENTRIES);
+  return new Map(valid);
+}
+
+function readSessionDedupeMap(nowMs: number): Map<string, number> {
+  const storage = getSafeSessionStorage();
+  if (!storage) {
+    return pruneDedupeEntries(memoryFallbackCache, nowMs);
+  }
+  try {
+    const raw = storage.getItem(ENQUIRY_DEDUPE_STORAGE_KEY);
+    if (!raw) {
+      return pruneDedupeEntries(memoryFallbackCache, nowMs);
+    }
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return pruneDedupeEntries(memoryFallbackCache, nowMs);
+    }
+    const loaded = new Map<string, number>();
+    for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+      if (typeof value === 'number') {
+        loaded.set(key, value);
+      }
+    }
+    return pruneDedupeEntries(loaded, nowMs);
+  } catch {
+    return pruneDedupeEntries(memoryFallbackCache, nowMs);
+  }
+}
+
+function writeSessionDedupeMap(entries: Map<string, number>, nowMs: number): void {
+  const pruned = pruneDedupeEntries(entries, nowMs);
+  const storage = getSafeSessionStorage();
+  if (storage) {
+    try {
+      storage.setItem(ENQUIRY_DEDUPE_STORAGE_KEY, JSON.stringify(Object.fromEntries(pruned)));
+      memoryFallbackCache.clear();
+      return;
+    } catch {
+      // Restricted storage or quota exceeded — degrade safely to in-memory cache.
+    }
+  }
+  memoryFallbackCache.clear();
+  for (const [k, v] of pruned.entries()) {
+    memoryFallbackCache.set(k, v);
+  }
+}
 
 export async function computeEnquiryDedupeHash(input: ValidatedEnquiryInput): Promise<string> {
   return sha256Hex(
@@ -73,16 +153,31 @@ export async function computeEnquiryDedupeHash(input: ValidatedEnquiryInput): Pr
 }
 
 export function isSessionDuplicate(dedupeHash: string, nowMs = Date.now()): boolean {
-  const previous = recentSubmissionCache.get(dedupeHash);
-  return previous !== undefined && nowMs - previous < 24 * 60 * 60 * 1000;
+  const entries = readSessionDedupeMap(nowMs);
+  const previous = entries.get(dedupeHash);
+  return previous !== undefined && nowMs - previous < ENQUIRY_DEDUPE_TTL_MS;
 }
 
 export function markSessionSubmitted(dedupeHash: string, nowMs = Date.now()): void {
-  recentSubmissionCache.set(dedupeHash, nowMs);
+  if (!SHA256_HEX_REGEX.test(dedupeHash)) {
+    return;
+  }
+  const entries = readSessionDedupeMap(nowMs);
+  entries.set(dedupeHash, nowMs);
+  writeSessionDedupeMap(entries, nowMs);
 }
 
 export function clearSessionEnquiryCache(): void {
-  recentSubmissionCache.clear();
+  memoryFallbackCache.clear();
+  const storage = getSafeSessionStorage();
+  if (!storage) {
+    return;
+  }
+  try {
+    storage.removeItem(ENQUIRY_DEDUPE_STORAGE_KEY);
+  } catch {
+    // Ignore storage removal errors in restricted environments.
+  }
 }
 
 export async function submitPublicEnquiry(

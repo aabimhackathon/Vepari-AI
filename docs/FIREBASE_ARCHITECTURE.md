@@ -24,9 +24,9 @@ VEPARI AI operates **exclusively on the Firebase Spark (no-cost) plan** without 
 ## 3. Codebase Integration Map
 
 ### Firebase Client Layer (`apps/web/src/lib/firebase/`)
-- `config.ts`: Loads `firebase-applet-config.json` + optional `VITE_FIREBASE_*` overrides and detects placeholder configs.
-- `client.ts`: Initializes `FirebaseApp`, `Auth`, named `Firestore` (`cfg.firestoreDatabaseId`), optional local emulators, and startup `testConnection()`.
-- `firebaseErrors.ts`: Centralized Auth & Firestore error mapping (`OperationType`, `FirestoreErrorInfo`, `handleFirestoreError`, `isFirebaseUnavailableError`).
+- `config.ts`: Loads `firebase-applet-config.json` + optional `VITE_FIREBASE_*` overrides, enforces fail-safe production resolution, and rejects `demo-*` project IDs, missing/placeholder fields, and emulators in production.
+- `client.ts`: Initializes `FirebaseApp`, `Auth`, named `Firestore` (`cfg.firestoreDatabaseId`), optional local emulators (development only), and startup `testConnection()`.
+- `firebaseErrors.ts`: Centralized Auth & Firestore error mapping (`OperationType`, `FirestoreErrorInfo`, `handleFirestoreError`, `isFirebaseUnavailableError`, `redactPotentialPii`) with email/token PII omitted from logs.
 - `firestore.ts`: Bounded queries (`clampPageSize <= 50`), typed CRUD helpers, atomic `runFirestoreTransaction`, and `sha256Hex`.
 - `auth.ts`, `messaging.ts` (direct Firestore `users/{uid}/devices/{deviceKey}` token-hash storage), `analytics.ts` + `analyticsSanitizer.ts`, `remoteConfig.ts`, `appCheck.ts`, `performance.ts`.
 
@@ -34,7 +34,7 @@ VEPARI AI operates **exclusively on the Firebase Spark (no-cost) plan** without 
 - `auth/authService.ts`: Authentication & session lifecycle facade.
 - `users/userService.ts`: Owner-only profile & 23-language/theme preferences (`users/{uid}`).
 - `businesses/businessService.ts`: Atomic tenant business + owner membership + Business Memory creation & counterparties (`businesses/{businessId}`).
-- `enquiries/enquiryService.ts` + `enquiryValidation.ts`: Public enquiry intake (`publicEnquiries/{referenceCode}`), sanitization, session dedupe, and admin triage.
+- `enquiries/enquiryService.ts` + `enquiryValidation.ts`: Public enquiry intake (`publicEnquiries/{referenceCode}`), sanitization, `sessionStorage` SHA-256 dedupe (with safe in-memory fallback), and admin triage.
 - `cms/cmsService.ts` + `cmsValidation.ts`: Published-only public announcements (`publicAnnouncements`) + RBAC editorial workflow.
 - `resources/resourceService.ts`: Published-only knowledge/compliance guides (`publicResources`) with semver & HTTPS validation.
 - `accounting/accountingService.ts` + `accountingDomain.ts`: Integer-paise double-entry engine (`transactions`, `ledgerEntries`, `creditRecords`, Trial Balance, P&L, Balance Sheet, Cash Flow).
@@ -46,7 +46,8 @@ VEPARI AI operates **exclusively on the Firebase Spark (no-cost) plan** without 
 
 | Status | Services |
 |--------|----------|
-| **Implemented & Deployed** | Firebase Auth client, Cloud Firestore client (named DB), all 23 Firestore blueprint collections & composite indexes (`firestore.indexes.json`), hardened `firestore.rules` linted & deployed, all domain services, `ContactPage` & `UpdatesPage` Firestore cutover |
-| **Configured — Awaiting Console/Env Setup** | Email/Password Auth toggle, Analytics (`VITE_FIREBASE_MEASUREMENT_ID`), FCM Web Push (`VITE_FIREBASE_VAPID_KEY` + service worker), App Check (`VITE_FIREBASE_RECAPTCHA_SITE_KEY`), Remote Config, Performance Monitoring |
+| **Implemented & Deployed** | Firebase Auth client, Cloud Firestore client (named DB), all 23 Firestore blueprint collections, hardened `firestore.rules` linted & deployed, all domain services, `ContactPage` & `UpdatesPage` Firestore cutover |
+| **Defined in Repository — Pending Deployment** | `firestore.indexes.json` (12 composite indexes), `firebase.json` Hosting security headers & Report-Only CSP |
+| **Configured — Awaiting Console/Env Setup** | Email/Password Auth toggle, Analytics (`VITE_FIREBASE_MEASUREMENT_ID`), FCM Web Push (`VITE_FIREBASE_VAPID_KEY` + service worker), App Check (`VITE_FIREBASE_RECAPTCHA_SITE_KEY`), Remote Config, Performance Monitoring, verified production domain |
 | **Deferred to Bare React Native Phase** | Crashlytics, Native FCM (Android/iOS), Native App Check (Play Integrity / DeviceCheck), App Distribution, In-App Messaging |
 | **Deferred Due to Spark Plan Limits** | Server-side custom claims, automated background email/FCM push schedulers, cross-client IP rate limiting, cross-client gapless statutory invoice locking, Blaze-restricted Storage uploads |
