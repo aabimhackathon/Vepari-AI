@@ -65,6 +65,34 @@ export function mapFirebaseAuthError(error: unknown): { code: string; message: s
   switch (code) {
     case 'auth/popup-closed-by-user':
       return { code, message: 'Sign-in window was closed before completion.' };
+    case 'auth/cancelled-popup-request':
+      return { code, message: 'Another sign-in window is already open. Please finish or close it first.' };
+    case 'auth/popup-blocked':
+      return {
+        code,
+        message: 'Your browser blocked the sign-in popup. Use the redirect sign-in option or allow popups for this site.',
+      };
+    case 'auth/account-exists-with-different-credential':
+      return {
+        code,
+        message: 'An account already exists with this email using a different sign-in method. Sign in with your original method.',
+      };
+    case 'auth/email-already-in-use':
+      return {
+        code,
+        message: 'Unable to create an account with this email address. If you already registered, try signing in or resetting your password.',
+      };
+    case 'auth/invalid-email':
+      return { code, message: 'Please enter a valid email address.' };
+    case 'auth/weak-password':
+      return { code, message: 'Please choose a stronger password (at least 8 characters with letters and numbers).' };
+    case 'auth/missing-password':
+      return { code, message: 'Please enter your password.' };
+    case 'auth/user-disabled':
+      return {
+        code,
+        message: 'This account has been disabled. Please contact VEPARI AI support if you believe this is an error.',
+      };
     case 'auth/invalid-credential':
     case 'auth/wrong-password':
     case 'auth/user-not-found':
@@ -75,13 +103,18 @@ export function mapFirebaseAuthError(error: unknown): { code: string; message: s
         message: 'Please re-authenticate recently before completing this sensitive action.',
       };
     case 'auth/too-many-requests':
-      return { code, message: 'Too many attempts. Please try again later.' };
+      return { code, message: 'Too many attempts. Please wait a moment and try again.' };
     case 'auth/network-request-failed':
-      return { code, message: 'Network error while reaching authentication service.' };
+      return { code, message: 'Network error while reaching the authentication service. Check your connection and try again.' };
     case 'auth/operation-not-allowed':
       return {
         code,
         message: 'This sign-in provider is not enabled yet in the Firebase Console.',
+      };
+    case 'auth/unauthorized-domain':
+      return {
+        code,
+        message: 'This domain is not yet authorized for Firebase Authentication in the Firebase Console.',
       };
     default:
       return { code, message: 'Authentication request could not be completed.' };

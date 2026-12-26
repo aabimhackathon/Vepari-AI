@@ -587,3 +587,119 @@ export async function getFiscalSetting(
   if (!snap.exists()) return null;
   return snap.data() as { fiscalYearCode: string; periodStatus: FiscalPeriodStatus };
 }
+
+export async function updateFiscalPeriodStatus(
+  businessId: string,
+  fiscalYearCode: string,
+  periodStatus: FiscalPeriodStatus,
+): Promise<void> {
+  if (!VALID_ID_REGEX.test(businessId)) throw new Error('Invalid business ID.');
+  await setDocumentSafe(
+    `businesses/${businessId}/settings/fiscal_default`,
+    {
+      businessId,
+      fiscalYearCode,
+      periodStatus,
+      updatedAt: serverNow(),
+    },
+    { merge: true },
+  );
+}
+
+export async function listLedgerAccounts(businessId: string): Promise<LedgerAccountRecord[]> {
+  if (!VALID_ID_REGEX.test(businessId)) throw new Error('Invalid business ID.');
+  const res = await listCollectionBounded<LedgerAccountRecord>(
+    `businesses/${businessId}/accounts`,
+    [orderBy('code', 'asc')],
+    100,
+  );
+  return res.items;
+}
+
+export async function listInvoicesBounded(
+  businessId: string,
+  status?: FinancialDocStatus,
+  pageSize = 30,
+): Promise<{ items: (BusinessFinancialDocRecord & { id?: string })[]; hasMore: boolean }> {
+  if (!VALID_ID_REGEX.test(businessId)) throw new Error('Invalid business ID.');
+  const constraints: QueryConstraint[] = [];
+  if (status) constraints.push(where('status', '==', status));
+  constraints.push(orderBy('issueDate', 'desc'));
+  return listCollectionBounded<BusinessFinancialDocRecord & { id?: string }>(
+    `businesses/${businessId}/invoices`,
+    constraints,
+    pageSize,
+  );
+}
+
+export const DEFAULT_INDIAN_COA: readonly {
+  readonly code: string;
+  readonly name: string;
+  readonly group: AccountGroup;
+}[] = [
+  { code: 'CASH', name: 'Cash on Hand', group: 'ASSET' },
+  { code: 'BANK', name: 'Primary Bank Account', group: 'ASSET' },
+  { code: 'AR', name: 'Accounts Receivable', group: 'ASSET' },
+  { code: 'AP', name: 'Accounts Payable', group: 'LIABILITY' },
+  { code: 'GST_OUT', name: 'Output GST Payable', group: 'LIABILITY' },
+  { code: 'GST_IN', name: 'Input GST Credit', group: 'ASSET' },
+  { code: 'CAPITAL', name: 'Owner Capital', group: 'EQUITY' },
+  { code: 'SALES', name: 'Operating Sales Revenue', group: 'INCOME' },
+  { code: 'PURCHASE', name: 'Purchases & Direct Cost', group: 'EXPENSE' },
+  { code: 'RENT', name: 'Rent & Utilities', group: 'EXPENSE' },
+  { code: 'SALARIES', name: 'Salaries & Wages', group: 'EXPENSE' },
+  { code: 'MISC_EXP', name: 'General & Admin Expense', group: 'EXPENSE' },
+];
+
+export async function seedDefaultIndianCoA(businessId: string): Promise<number> {
+  const existing = await listLedgerAccounts(businessId);
+  const existingCodes = new Set(existing.map((a) => a.code));
+  let created = 0;
+  for (const item of DEFAULT_INDIAN_COA) {
+    if (existingCodes.has(item.code)) continue;
+    await createLedgerAccount(businessId, item.code, {
+      code: item.code,
+      name: item.name,
+      group: item.group,
+      openingBalancePaise: 0,
+      isActive: true,
+    });
+    created += 1;
+  }
+  return created;
+}
+
+export interface CreditAgeingBuckets {
+  readonly currentPaise: number;
+  readonly days1To30Paise: number;
+  readonly days31To60Paise: number;
+  readonly days61To90Paise: number;
+  readonly days90PlusPaise: number;
+}
+
+export function computeAgeingBuckets(
+  records: readonly CreditRecordItem[],
+  direction: 'RECEIVABLE' | 'PAYABLE',
+  asOfIsoDate: string,
+): CreditAgeingBuckets {
+  const asOfMs = new Date(`${asOfIsoDate}T00:00:00Z`).getTime();
+  let currentPaise = 0;
+  let days1To30Paise = 0;
+  let days31To60Paise = 0;
+  let days61To90Paise = 0;
+  let days90PlusPaise = 0;
+
+  for (const r of records) {
+    if (r.status === 'SETTLED' || r.direction !== direction || r.outstandingPaise <= 0) continue;
+    const dueMs = new Date(`${r.dueDate}T00:00:00Z`).getTime();
+    const diffDays = Math.floor((asOfMs - dueMs) / (24 * 60 * 60 * 1000));
+    if (diffDays <= 0) currentPaise += r.outstandingPaise;
+    else if (diffDays <= 30) days1To30Paise += r.outstandingPaise;
+    else if (diffDays <= 60) days31To60Paise += r.outstandingPaise;
+    else if (diffDays <= 90) days61To90Paise += r.outstandingPaise;
+    else days90PlusPaise += r.outstandingPaise;
+  }
+
+  return { currentPaise, days1To30Paise, days31To60Paise, days61To90Paise, days90PlusPaise };
+}
+

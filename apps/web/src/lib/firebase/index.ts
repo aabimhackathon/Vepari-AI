@@ -44,14 +44,19 @@ export {
   updateDocumentSafe,
 } from './firestore.ts';
 export {
+  completeGoogleRedirectResult,
   ensureLocalPersistence,
   getFreshIdToken,
   reauthenticateAndDeleteAccount,
   refreshSessionToken,
+  registerWithEmail,
+  reloadCurrentAuthUser,
   requestPasswordReset,
   sendVerificationForCurrentUser,
+  setAuthPersistence,
   signInWithEmail,
   signInWithGooglePopup,
+  signInWithGoogleRedirect,
   signOutFirebase,
   type FirebaseAuthActionResult,
 } from './auth.ts';

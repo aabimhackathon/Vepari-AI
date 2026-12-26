@@ -16,7 +16,39 @@ import {
   validateBalancedVoucherLines,
   validateFinancialDocInput,
 } from '../apps/web/src/services/accounting/accountingDomain.ts';
-import { createLedgerAccount, reversePostedVoucher } from '../apps/web/src/services/accounting/accountingService.ts';
+import {
+  computeAgeingBuckets,
+  createLedgerAccount,
+  reversePostedVoucher,
+} from '../apps/web/src/services/accounting/accountingService.ts';
+import {
+  computeFiscalYearCode,
+  ROLE_MODULE_PERMISSIONS,
+} from '../apps/web/src/services/businesses/businessService.ts';
+import {
+  computeDocumentExpiryStatus,
+  getChecklistForEntity,
+  getIndicativeComplianceCalendar,
+} from '../apps/web/src/services/paperwork/paperworkService.ts';
+import {
+  computeCapitalReadiness,
+  computeDscrRatio,
+  computeEmiPaise,
+  computeWorkingCapitalGapPaise,
+  evaluateOpportunityEligibility,
+} from '../apps/web/src/services/pillars/capitalService.ts';
+import { buildMentorshipIcs } from '../apps/web/src/services/pillars/mentorshipService.ts';
+import { computeListingMatchScore } from '../apps/web/src/services/pillars/networkService.ts';
+import {
+  computeBreakEven,
+  ENTITY_COMPARISON_MATRIX,
+} from '../apps/web/src/services/lifecycle/lifecycleService.ts';
+import {
+  answerCoFounderQuestion,
+  buildCoFounderBriefing,
+} from '../apps/web/src/services/cofounder/aiCofounderEngine.ts';
+import { IndianEntityType, UdyamKybStatus } from '../packages/statutory-rules/dist/index.js';
+import { VepariRoleCode } from '../packages/auth-contracts/dist/index.js';
 import {
   clearSessionEnquiryCache,
   computeEnquiryDedupeHash,
@@ -49,6 +81,19 @@ import {
   isDemoFirebaseProjectId,
   resolveFirebaseRuntimeConfig,
 } from '../apps/web/src/lib/firebase/config.ts';
+import {
+  buildSyncedUserProfilePayload,
+  detectAuthProvider,
+  evaluatePasswordStrength,
+  evaluateRouteAccess,
+  formatCooldownLabel,
+  getCooldownRemainingMs,
+  normalizeThemePreference,
+  resolveSafeRedirectPath,
+  validateRegistrationInput,
+  validateResetEmailInput,
+  validateSignInInput,
+} from '../apps/web/src/services/auth/authValidation.ts';
 
 test('integer paise conversion prevents floating-point drift', () => {
   assert.equal(rupeesToPaise(19.99), 1999);
@@ -590,7 +635,7 @@ test('Phase 5A: firestore.indexes.json and firebase.json hosting headers are val
   const indexesJson = JSON.parse(fs.readFileSync(indexesPath, 'utf8'));
 
   assert.ok(Array.isArray(indexesJson.indexes));
-  assert.equal(indexesJson.indexes.length, 12);
+  assert.equal(indexesJson.indexes.length, 20);
   assert.ok(Array.isArray(indexesJson.fieldOverrides));
 
   for (const idx of indexesJson.indexes) {
@@ -598,7 +643,7 @@ test('Phase 5A: firestore.indexes.json and firebase.json hosting headers are val
     assert.ok(typeof idx.collectionGroup === 'string' && idx.collectionGroup.length > 0);
     assert.ok(Array.isArray(idx.fields) && idx.fields.length >= 2);
     for (const f of idx.fields) {
-      assert.ok(f.order === 'ASCENDING' || f.order === 'DESCENDING');
+      assert.ok(f.order === 'ASCENDING' || f.order === 'DESCENDING' || f.arrayConfig === 'CONTAINS');
     }
   }
 
@@ -619,5 +664,427 @@ test('Phase 5A: firestore.indexes.json and firebase.json hosting headers are val
     'SPA rewrite must be preserved',
   );
 });
+
+test('Phase 1: password strength scoring and registration/sign-in/reset validation', () => {
+  const weak = evaluatePasswordStrength('abc');
+  assert.equal(weak.meetsMinimum, false);
+  assert.ok(weak.score <= 1);
+
+  const fair = evaluatePasswordStrength('abc12345');
+  assert.equal(fair.meetsMinimum, true);
+
+  const strong = evaluatePasswordStrength('Vepari2026!Secure');
+  assert.equal(strong.meetsMinimum, true);
+  assert.equal(strong.score, 4);
+
+  const badReg = validateRegistrationInput({
+    fullName: 'A',
+    email: 'not-an-email',
+    password: 'short',
+    confirmPassword: 'different',
+    acceptedTerms: false,
+  });
+  assert.equal(badReg.ok, false);
+  if (!badReg.ok) {
+    assert.ok(badReg.errors.fullName);
+    assert.ok(badReg.errors.email);
+    assert.ok(badReg.errors.password);
+    assert.ok(badReg.errors.confirmPassword);
+    assert.ok(badReg.errors.acceptedTerms);
+  }
+
+  const goodReg = validateRegistrationInput({
+    fullName: '  Asha Patel  ',
+    email: '  ASHA@Example.IN ',
+    password: 'Password123!',
+    confirmPassword: 'Password123!',
+    acceptedTerms: true,
+  });
+  assert.equal(goodReg.ok, true);
+  if (goodReg.ok) {
+    assert.equal(goodReg.fullName, 'Asha Patel');
+    assert.equal(goodReg.email, 'asha@example.in');
+  }
+
+  assert.equal(validateSignInInput('bad', '').ok, false);
+  assert.equal(validateSignInInput('asha@example.in', 'secret').ok, true);
+  assert.equal(validateResetEmailInput('bad').ok, false);
+  assert.equal(validateResetEmailInput('asha@example.in').ok, true);
+});
+
+test('Phase 1: resolveSafeRedirectPath blocks open redirects and /auth loops', () => {
+  assert.equal(resolveSafeRedirectPath('/app/account'), '/app/account');
+  assert.equal(resolveSafeRedirectPath('/admin'), '/admin');
+  assert.equal(resolveSafeRedirectPath('https://evil.example/steal'), '/app');
+  assert.equal(resolveSafeRedirectPath('//evil.example/steal'), '/app');
+  assert.equal(resolveSafeRedirectPath('/\\evil.example'), '/app');
+  assert.equal(resolveSafeRedirectPath('/auth/sign-in'), '/app');
+  assert.equal(resolveSafeRedirectPath('/auth/register?foo=1'), '/app');
+  assert.equal(resolveSafeRedirectPath(null, '/app'), '/app');
+});
+
+test('Phase 1: evaluateRouteAccess enforces complete state matrix', () => {
+  const base = {
+    authReady: true,
+    hasUser: true,
+    emailVerified: true,
+    profileLoading: false,
+    profileError: false,
+    accountStatus: 'ACTIVE',
+  };
+
+  assert.equal(evaluateRouteAccess({ ...base, authReady: false }), 'loading');
+  assert.equal(evaluateRouteAccess({ ...base, hasUser: false }), 'sign-in');
+  assert.equal(evaluateRouteAccess({ ...base, emailVerified: false }), 'verify-email');
+  assert.equal(evaluateRouteAccess({ ...base, profileLoading: true }), 'loading');
+  assert.equal(evaluateRouteAccess({ ...base, profileError: true }), 'profile-error');
+  assert.equal(evaluateRouteAccess({ ...base, accountStatus: 'SUSPENDED' }), 'suspended');
+  assert.equal(evaluateRouteAccess(base), 'allow');
+  assert.equal(evaluateRouteAccess({ ...base, requireAdmin: true, adminRole: null }), 'denied');
+  assert.equal(
+    evaluateRouteAccess({ ...base, requireAdmin: true, adminRole: 'SUPER_ADMIN' }),
+    'allow',
+  );
+  assert.equal(
+    evaluateRouteAccess({
+      ...base,
+      requireAdmin: true,
+      adminRole: 'CONTENT_EDITOR',
+      allowedAdminRoles: ['SUPER_ADMIN'],
+    }),
+    'denied',
+  );
+});
+
+test('Phase 1: buildSyncedUserProfilePayload preserves preferences, updates lastLoginAt, skips suspended', () => {
+  const token = { __ts: true };
+  const created = buildSyncedUserProfilePayload(
+    {
+      uid: 'u1',
+      email: 'Founder@Example.IN',
+      displayName: 'Founder Name',
+      photoURL: 'https://lh3.googleusercontent.com/photo.png',
+      localTheme: 'dark',
+      existingProfile: null,
+    },
+    token,
+  );
+  assert.equal(created.mode, 'create');
+  if (created.mode === 'create') {
+    assert.equal(created.data.email, 'founder@example.in');
+    assert.equal(created.data.accountStatus, 'ACTIVE');
+    assert.equal(created.data.preferredLanguage, 'en-IN');
+    assert.equal(created.data.themePreference, 'dark');
+    assert.equal(created.data.createdAt, token);
+    assert.equal(created.data.lastLoginAt, token);
+  }
+
+  const updated = buildSyncedUserProfilePayload(
+    {
+      uid: 'u1',
+      email: 'founder@example.in',
+      displayName: 'Google Name',
+      photoURL: 'https://lh3.googleusercontent.com/new.png',
+      localTheme: 'light',
+      existingProfile: {
+        displayName: 'Custom Saved Name',
+        photoURL: 'https://lh3.googleusercontent.com/existing.png',
+        preferredLanguage: 'gu-IN',
+        themePreference: 'dark',
+        accountStatus: 'ACTIVE',
+      },
+    },
+    token,
+  );
+  assert.equal(updated.mode, 'update');
+  if (updated.mode === 'update') {
+    assert.equal(updated.data.lastLoginAt, token);
+    assert.equal(updated.data.updatedAt, token);
+    assert.equal('displayName' in updated.data, false);
+    assert.equal('preferredLanguage' in updated.data, false);
+    assert.equal('themePreference' in updated.data, false);
+    assert.equal('createdAt' in updated.data, false);
+  }
+
+  const suspended = buildSyncedUserProfilePayload(
+    {
+      uid: 'u1',
+      existingProfile: { accountStatus: 'SUSPENDED' },
+    },
+    token,
+  );
+  assert.equal(suspended.mode, 'skip');
+});
+
+test('Phase 1: auth provider detection, theme normalization, and resend cooldown helpers', () => {
+  assert.equal(detectAuthProvider(['google.com']), 'google.com');
+  assert.equal(detectAuthProvider(['password']), 'password');
+  assert.equal(detectAuthProvider([]), 'other');
+  assert.equal(normalizeThemePreference('dark'), 'dark');
+  assert.equal(normalizeThemePreference('light'), 'light');
+  assert.equal(normalizeThemePreference('invalid'), 'system');
+
+  const remaining = getCooldownRemainingMs(10_000, 25_500, 60_000);
+  assert.equal(remaining, 44_500);
+  assert.equal(formatCooldownLabel(remaining), '45s');
+  assert.equal(getCooldownRemainingMs(10_000, 80_000, 60_000), 0);
+});
+
+test('Phase 1: App.tsx preserves all 69 canonical public routes plus Phase 1 auth/workspace/admin routes', () => {
+  const appSource = fs.readFileSync(new URL('../apps/web/src/App.tsx', import.meta.url), 'utf8');
+  const requiredRoutes = [
+    // Phase 1 routes
+    '/auth/sign-in',
+    '/auth/register',
+    '/auth/verify-email',
+    '/auth/reset-password',
+    '/app',
+    '/app/onboarding',
+    '/app/account',
+    '/admin',
+    // Key canonical public routes across all 9 groups (total 69 static routes)
+    '/',
+    '/platform',
+    '/platform/business-operating-system',
+    '/platform/ai-co-founder',
+    '/platform/business-memory',
+    '/platform/financial-intelligence',
+    '/platform/credit-intelligence',
+    '/platform/business-operations',
+    '/platform/market-intelligence',
+    '/platform/inventory',
+    '/platform/accounting',
+    '/platform/banking',
+    '/platform/tax-and-compliance',
+    '/platform/documents',
+    '/platform/multilingual',
+    '/business-journey',
+    '/business-journey/explore',
+    '/business-journey/establish',
+    '/business-journey/operate',
+    '/business-journey/grow',
+    '/business-journey/transitions',
+    '/business-growth-network',
+    '/business-growth-network/connect',
+    '/business-growth-network/guidance',
+    '/business-growth-network/funding',
+    '/business-growth-network/business-services',
+    '/solutions',
+    '/solutions/aspiring-entrepreneurs',
+    '/solutions/informal-businesses',
+    '/solutions/micro-businesses',
+    '/solutions/small-businesses',
+    '/solutions/medium-businesses',
+    '/solutions/collectives',
+    '/solutions/multi-business-organisations',
+    '/resources',
+    '/resources/business-guides',
+    '/resources/knowledge-centre',
+    '/resources/frequently-asked-questions',
+    '/resources/glossary',
+    '/resources/entrepreneurship',
+    '/resources/finance-and-accounting',
+    '/resources/banking-and-credit',
+    '/resources/government-schemes',
+    '/resources/compliance',
+    '/resources/templates',
+    '/updates',
+    '/updates/announcements',
+    '/updates/product-updates',
+    '/updates/events',
+    '/updates/media',
+    '/updates/:slug',
+    '/about',
+    '/about/vision-and-mission',
+    '/about/our-approach',
+    '/about/our-story',
+    '/about/our-philosophy',
+    '/about/impact',
+    '/about/team',
+    '/privacy-policy',
+    '/terms-and-conditions',
+    '/cookie-policy',
+    '/refund-policy',
+    '/data-protection',
+    '/security',
+    '/accessibility',
+    '/contact',
+    '/contact/general',
+    '/contact/partnerships',
+    '/contact/media',
+    '/contact/support',
+    '/404',
+  ];
+
+  for (const routePath of requiredRoutes) {
+    assert.ok(
+      appSource.includes(`'${routePath}'`) || appSource.includes(`"${routePath}"`),
+      `Missing required route in App.tsx: ${routePath}`,
+    );
+  }
+});
+
+test('Stage 2-12: computeFiscalYearCode, ROLE_MODULE_PERMISSIONS, and credit ageing buckets', () => {
+  assert.equal(computeFiscalYearCode(new Date('2026-03-31T00:00:00Z'), 4), 'FY2025-26');
+  assert.equal(computeFiscalYearCode(new Date('2026-04-01T00:00:00Z'), 4), 'FY2026-27');
+  assert.equal(computeFiscalYearCode(new Date('2026-01-15T00:00:00Z'), 1), 'FY2026-27');
+  assert.ok(ROLE_MODULE_PERMISSIONS[VepariRoleCode.OWNER].includes('TEAM_MANAGE'));
+  assert.ok(!ROLE_MODULE_PERMISSIONS[VepariRoleCode.INVENTORY_OPS].includes('LEDGER_READ'));
+  assert.ok(ROLE_MODULE_PERMISSIONS[VepariRoleCode.ACCOUNTANT_CA].includes('LEDGER_WRITE'));
+
+  const ageing = computeAgeingBuckets(
+    [
+      { businessId: 'b', direction: 'RECEIVABLE', counterpartyName: 'A', principalPaise: 1000, outstandingPaise: 1000, dueDate: '2026-05-01', status: 'ACTIVE' },
+      { businessId: 'b', direction: 'RECEIVABLE', counterpartyName: 'B', principalPaise: 2000, outstandingPaise: 2000, dueDate: '2026-04-10', status: 'ACTIVE' },
+      { businessId: 'b', direction: 'RECEIVABLE', counterpartyName: 'C', principalPaise: 3000, outstandingPaise: 3000, dueDate: '2026-03-01', status: 'ACTIVE' },
+      { businessId: 'b', direction: 'RECEIVABLE', counterpartyName: 'D', principalPaise: 4000, outstandingPaise: 0, dueDate: '2026-01-01', status: 'SETTLED' },
+    ],
+    'RECEIVABLE',
+    '2026-04-20',
+  );
+  assert.equal(ageing.currentPaise, 1000);
+  assert.equal(ageing.days1To30Paise, 2000);
+  assert.equal(ageing.days31To60Paise, 3000);
+  assert.equal(ageing.days90PlusPaise, 0);
+});
+
+test('Stage 7-11: Paperwork checklists/expiry, Capital calculators/readiness, Mentorship ICS, Network match, and Lifecycle break-even', () => {
+  const allEntities = Object.values(IndianEntityType);
+  assert.equal(allEntities.length, 13);
+  assert.equal(ENTITY_COMPARISON_MATRIX.length, 13);
+  for (const et of allEntities) {
+    assert.ok(getChecklistForEntity(et).length >= 6);
+    assert.ok(getIndicativeComplianceCalendar(et).length >= 5);
+  }
+
+  assert.equal(computeDocumentExpiryStatus('2026-04-01', 'VALID', '2026-04-15'), 'EXPIRED');
+  assert.equal(computeDocumentExpiryStatus('2026-05-01', 'VALID', '2026-04-15'), 'EXPIRING_SOON');
+  assert.equal(computeDocumentExpiryStatus('2026-12-01', 'VALID', '2026-04-15'), 'VALID');
+  assert.equal(computeDocumentExpiryStatus('2026-04-01', 'ARCHIVED', '2026-04-15'), 'ARCHIVED');
+
+  const emi = computeEmiPaise(10000000, 12, 12); // ₹1,00,000 at 12% for 12m
+  assert.ok(emi.monthlyEmiPaise > 880000 && emi.monthlyEmiPaise < 895000);
+  assert.ok(emi.totalInterestPaise > 0);
+  const zeroRateEmi = computeEmiPaise(120000, 0, 12);
+  assert.equal(zeroRateEmi.monthlyEmiPaise, 10000);
+  assert.equal(zeroRateEmi.totalInterestPaise, 0);
+
+  const wc = computeWorkingCapitalGapPaise(36500000, 45, 30, 15);
+  assert.equal(wc.cycleDays, 60);
+  assert.equal(wc.estimatedNeedPaise, 6000000);
+  assert.equal(computeDscrRatio(200000, 100000), 2);
+  assert.equal(computeDscrRatio(200000, 0), null);
+
+  const readiness = computeCapitalReadiness({
+    accounts: [
+      { businessId: 'b', code: 'CASH', name: 'Cash', group: 'ASSET', openingBalancePaise: 0, currentBalancePaise: 50000, isActive: true },
+      { businessId: 'b', code: 'SALES', name: 'Sales', group: 'INCOME', openingBalancePaise: 0, currentBalancePaise: 50000, isActive: true },
+      { businessId: 'b', code: 'RENT', name: 'Rent', group: 'EXPENSE', openingBalancePaise: 0, currentBalancePaise: 10000, isActive: true },
+      { businessId: 'b', code: 'CAPITAL', name: 'Capital', group: 'EQUITY', openingBalancePaise: 0, currentBalancePaise: 40000, isActive: true },
+    ],
+    entries: [
+      { businessId: 'b', transactionId: 't1', accountCode: 'CASH', debitPaise: 50000, creditPaise: 0, entryDate: '2026-04-01' },
+      { businessId: 'b', transactionId: 't1', accountCode: 'SALES', debitPaise: 0, creditPaise: 50000, entryDate: '2026-04-01' },
+    ],
+    documents: [
+      { businessId: 'b', title: 'PAN', category: 'IDENTITY', checklistKey: 'pan_entity' },
+      { businessId: 'b', title: 'Udyam', category: 'LICENCE', checklistKey: 'udyam_cert' },
+    ],
+    creditRecords: [],
+    udyamStatus: UdyamKybStatus.API_KYB_VERIFIED,
+  });
+  assert.equal(readiness.revenuePaise, 50000);
+  assert.equal(readiness.netProfitPaise, 50000);
+  assert.ok(readiness.score >= 70);
+
+  const elig = evaluateOpportunityEligibility(
+    {
+      id: 'o1',
+      title: 'MSME Loan',
+      provider: 'SIDBI',
+      type: 'GOVT_SCHEME',
+      status: 'PUBLISHED',
+      summary: 'Test',
+      minAmountPaise: 100000,
+      maxAmountPaise: 500000,
+      eligibleEntities: [IndianEntityType.PRIVATE_LIMITED],
+      requiresUdyam: true,
+      requiresPositiveProfit: true,
+    },
+    IndianEntityType.PRIVATE_LIMITED,
+    false,
+    0,
+  );
+  assert.equal(elig.eligible, 'CONDITIONAL');
+
+  const ics = buildMentorshipIcs({
+    id: 'bk1',
+    founderUid: 'f1',
+    founderName: 'Asha',
+    mentorUid: 'm1',
+    mentorName: 'Ramesh',
+    topic: 'GST, Review; Q1',
+    scheduledStartIso: '2026-05-10T10:00:00.000Z',
+    durationMinutes: 45,
+    status: 'CONFIRMED',
+  });
+  assert.ok(ics.includes('BEGIN:VCALENDAR'));
+  assert.ok(ics.includes('GST\\, Review\\; Q1'));
+
+  assert.equal(
+    computeListingMatchScore(
+      { id: 'l1', ownerUid: 'u1', businessName: 'X', kind: 'SUPPLIER', title: 'Boxes', sector: 'Packaging', city: 'Pune', details: 'D', tags: ['food'], status: 'ACTIVE' },
+      'packaging',
+      'Pune',
+    ),
+    100,
+  );
+
+  const be = computeBreakEven(100000, 5000, 3000);
+  assert.equal(be.contributionPerUnitPaise, 2000);
+  assert.equal(be.breakEvenUnits, 50);
+  assert.equal(be.breakEvenRevenuePaise, 250000);
+  assert.equal(computeBreakEven(100000, 2000, 3000).breakEvenUnits, null);
+});
+
+test('Stage 12: AI Co-Founder enforces anti-hallucination MISSING_DATA and strict role isolation', () => {
+  const emptyBrief = buildCoFounderBriefing({
+    businessName: 'Test Co',
+    role: VepariRoleCode.OWNER,
+    accounts: [],
+    entries: [],
+    invoices: [],
+    creditRecords: [],
+    documents: [],
+    asOfIsoDate: '2026-04-20',
+  });
+  assert.equal(emptyBrief.missingData.length, 2);
+  assert.ok(emptyBrief.missingData.every((m) => m.tier === 'MISSING_DATA'));
+
+  const restrictedAns = answerCoFounderQuestion('What is our net profit?', {
+    businessName: 'Test Co',
+    role: VepariRoleCode.INVENTORY_OPS,
+    accounts: [{ businessId: 'b', code: 'SALES', name: 'Sales', group: 'INCOME', openingBalancePaise: 0, currentBalancePaise: 999999, isActive: true }],
+    entries: [{ businessId: 'b', transactionId: 't1', accountCode: 'SALES', debitPaise: 0, creditPaise: 999999, entryDate: '2026-04-01' }],
+    invoices: [],
+    creditRecords: [],
+    documents: [],
+  });
+  assert.ok(!restrictedAns.answer.includes('9,999'));
+  assert.equal(restrictedAns.tier, 'VERIFIED_RECORD');
+
+  const ownerAns = answerCoFounderQuestion('What is our net profit?', {
+    businessName: 'Test Co',
+    role: VepariRoleCode.OWNER,
+    accounts: [{ businessId: 'b', code: 'SALES', name: 'Sales', group: 'INCOME', openingBalancePaise: 0, currentBalancePaise: 50000, isActive: true }],
+    entries: [{ businessId: 'b', transactionId: 't1', accountCode: 'SALES', debitPaise: 0, creditPaise: 50000, entryDate: '2026-04-01' }],
+    invoices: [],
+    creditRecords: [],
+    documents: [],
+  });
+  assert.equal(ownerAns.tier, 'CALCULATED_INSIGHT');
+  assert.ok(ownerAns.answer.includes('500.00'));
+});
+
 
 

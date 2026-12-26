@@ -1,17 +1,52 @@
-name: CI — Firebase Security & Service Tests
+name: CI — Firebase Security, Emulator & E2E Release Gates
 
 on:
   push:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
 
 jobs:
-  firebase-rules-and-tests:
-    name: Firestore Rules Lint, Build & Domain Tests
+  static-quality-gates:
+    name: A. Rules Lint, Typecheck, ESLint, Unit Tests & Build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+      - name: Print runtime tool versions
+        run: |
+          echo "Node: $(node -v)"
+          echo "pnpm: $(pnpm -v)"
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Lint Firestore Security Rules
+        run: pnpm run lint:rules
+      - name: Build shared contract packages
+        run: pnpm --filter "./packages/*" build
+      - name: Run workspace & E2E TypeScript checks
+        run: |
+          pnpm run typecheck
+          pnpm run typecheck:e2e
+      - name: Run ESLint & rules lint
+        run: pnpm run lint
+      - name: Run automated service & security invariant tests
+        run: pnpm test
+      - name: Verify Playwright test discovery
+        run: pnpm exec playwright test --list
+      - name: Build production web app
+        run: pnpm run build
+
+  firebase-emulator-tests:
+    name: B. Firebase Auth & Firestore Emulator Tests
+    needs: [static-quality-gates]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -32,25 +67,79 @@ jobs:
           key: ${{ runner.os }}-firebase-emulators-15.39.0
       - name: Install pinned Firebase CLI (15.39.0)
         run: npm install -g firebase-tools@15.39.0
-      - name: Print runtime tool versions
-        run: |
-          echo "Node: $(node -v)"
-          echo "pnpm: $(pnpm -v)"
-          echo "Java:"
-          java -version
-          echo "Firebase CLI: $(firebase --version)"
       - name: Install workspace dependencies
         run: pnpm install --frozen-lockfile
-      - name: Lint Firestore Security Rules
-        run: pnpm run lint:rules
       - name: Build shared contract packages
         run: pnpm --filter "./packages/*" build
-      - name: Run automated service & security invariant tests
-        run: pnpm test
       - name: Run live Auth & Firestore Emulator security and concurrency tests
         env:
           CI: "true"
         run: pnpm run test:emulator
-      - name: Typecheck & build web app
-        run: pnpm run lint && pnpm run build
 
+  playwright-e2e-tests:
+    name: C. Playwright Chromium E2E Tests (Local Emulators)
+    needs: [static-quality-gates, firebase-emulator-tests]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: pnpm/action-setup@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22.24.0"
+          cache: "pnpm"
+      - name: Setup Java 21 (Temurin) for Firebase Emulator Suite
+        uses: actions/setup-java@v4
+        with:
+          distribution: "temurin"
+          java-version: "21"
+      - name: Cache Firebase Emulator binaries
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/firebase/emulators
+          key: ${{ runner.os }}-firebase-emulators-15.39.0
+      - name: Install pinned Firebase CLI (15.39.0)
+        run: npm install -g firebase-tools@15.39.0
+      - name: Install workspace dependencies
+        run: pnpm install --frozen-lockfile
+      - name: Build shared contract packages
+        run: pnpm --filter "./packages/*" build
+      - name: Install Playwright Chromium & system dependencies
+        run: pnpm exec playwright install --with-deps chromium
+      - name: Run Playwright E2E suite against Auth & Firestore emulators
+        env:
+          CI: "true"
+        run: pnpm run test:e2e:emulator
+      - name: Upload Playwright HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-html-report
+          path: playwright-report/
+          retention-days: 14
+          if-no-files-found: warn
+      - name: Upload Playwright failure screenshots & traces
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: playwright-test-results
+          path: test-results/
+          retention-days: 14
+          if-no-files-found: warn
+
+  release-gate-summary:
+    name: Release Gate Summary
+    needs: [static-quality-gates, firebase-emulator-tests, playwright-e2e-tests]
+    if: always()
+    runs-on: ubuntu-latest
+    steps:
+      - name: Enforce all upstream release gates passed
+        run: |
+          echo "static-quality-gates: ${{ needs.static-quality-gates.result }}"
+          echo "firebase-emulator-tests: ${{ needs.firebase-emulator-tests.result }}"
+          echo "playwright-e2e-tests: ${{ needs.playwright-e2e-tests.result }}"
+          if [[ "${{ needs.static-quality-gates.result }}" != "success" ]] || \
+             [[ "${{ needs.firebase-emulator-tests.result }}" != "success" ]] || \
+             [[ "${{ needs.playwright-e2e-tests.result }}" != "success" ]]; then
+            echo "One or more release gates failed."
+            exit 1
+          fi

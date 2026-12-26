@@ -7,20 +7,16 @@ import {
   submitPublicEnquiry,
   type EnquiryChannelCode,
 } from '../services/enquiries/enquiryService.ts';
+import {
+  sanitizeMultiline,
+  sanitizeSingleLine,
+} from '../services/enquiries/enquiryValidation.ts';
 
 interface FormErrors {
   name?: string;
   email?: string;
   message?: string;
   consent?: string;
-}
-
-function sanitizeHeaderValue(value: string): string {
-  return value.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
-}
-
-function sanitizeBodyValue(value: string): string {
-  return value.replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g, '').trim();
 }
 
 interface ChannelMeta {
@@ -94,7 +90,7 @@ const CONTACT_CHANNELS: readonly ChannelMeta[] = [
     description:
       'Report broken links, outdated references, accessibility barriers, or security observations on the public VEPARI AI website.',
     defaultTopic: 'Website Support / Accessibility',
-    note: 'Because no private application accounts are active on this public site, support requests here cover public content, accessibility, and security reports.',
+    note: 'Use this channel for account access questions, public content corrections, accessibility barriers, and security reports. Do not include passwords or sensitive financial documents.',
   },
 ];
 
@@ -138,9 +134,9 @@ export default function ContactPage() {
   const handleSubmit = async (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
     const nextErrors: FormErrors = {};
-    const cleanName = sanitizeHeaderValue(name);
-    const cleanEmail = sanitizeHeaderValue(email);
-    const cleanMessage = sanitizeBodyValue(message);
+    const cleanName = sanitizeSingleLine(name);
+    const cleanEmail = sanitizeSingleLine(email);
+    const cleanMessage = sanitizeMultiline(message);
 
     if (cleanName.length < 2) {
       nextErrors.name = 'Please enter your name (at least 2 characters).';
@@ -162,7 +158,7 @@ export default function ContactPage() {
     setSubmitting(true);
     const result = await submitPublicEnquiry({
       channel: activeChannel.code,
-      topic: sanitizeHeaderValue(topic),
+      topic: sanitizeSingleLine(topic),
       name: cleanName,
       email: cleanEmail,
       message: cleanMessage,
@@ -188,9 +184,9 @@ export default function ContactPage() {
   };
 
   const mailtoHref = `mailto:${VERIFIED_CONTACT_EMAIL}?subject=${encodeURIComponent(
-    `[VEPARI AI · ${sanitizeHeaderValue(activeChannel.label)}] ${sanitizeHeaderValue(topic)}`,
+    `[VEPARI AI · ${sanitizeSingleLine(activeChannel.label)}] ${sanitizeSingleLine(topic)}`,
   )}&body=${encodeURIComponent(
-    `Name: ${sanitizeHeaderValue(name)}\nEmail: ${sanitizeHeaderValue(email)}\nChannel: ${sanitizeHeaderValue(activeChannel.label)}\n\n${sanitizeBodyValue(message)}`,
+    `Name: ${sanitizeSingleLine(name)}\nEmail: ${sanitizeSingleLine(email)}\nChannel: ${sanitizeSingleLine(activeChannel.label)}\n\n${sanitizeMultiline(message)}`,
   )}`;
 
   const breadcrumbs =

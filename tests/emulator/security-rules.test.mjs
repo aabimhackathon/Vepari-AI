@@ -685,3 +685,33 @@ test('S. systemConfiguration allows public get of public_features only; internal
     }),
   );
 });
+
+// T. Phase 1 user profile sync & self-deletion rules
+test('T. Phase 1 users/{uid}: verified owner can refresh lastLoginAt, cannot alter accountStatus, and can self-delete active profile', async () => {
+  const outsiderDb = dbFor(testEnv, ACTORS.outsider);
+  const profileRef = doc(outsiderDb, 'users', ACTORS.outsider.uid);
+
+  await assertSucceeds(setDoc(profileRef, makeUserProfile(ACTORS.outsider.uid)));
+  await assertSucceeds(
+    updateDoc(profileRef, {
+      lastLoginAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(profileRef, {
+      preferredLanguage: 'gu-IN',
+      themePreference: 'dark',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  // Owner cannot self-mutate protected fields
+  await assertFails(
+    updateDoc(profileRef, {
+      accountStatus: 'SUSPENDED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  // Verified non-suspended owner may delete their own profile doc
+  await assertSucceeds(deleteDoc(profileRef));
+});

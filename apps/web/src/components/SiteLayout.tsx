@@ -8,6 +8,8 @@ import {
 } from '../data/navigation.ts';
 import { BrandMark } from './BrandMark.tsx';
 import { SpatialBackdrop } from './spatial/SpatialBackdrop.tsx';
+import { AccountMenu } from './auth/AccountMenu.tsx';
+import { useAuth } from '../context/AuthContext.tsx';
 
 interface SiteLayoutProps {
   readonly children: ReactNode;
@@ -16,13 +18,8 @@ interface SiteLayoutProps {
 export function SiteLayout({ children }: SiteLayoutProps) {
   const location = useLocation();
   const navigate = useNavigate();
-  const [darkMode, setDarkMode] = useState<boolean>(() => {
-    try {
-      return window.localStorage.getItem('vepari-theme') === 'dark';
-    } catch {
-      return false;
-    }
-  });
+  const { authReady, user, emailVerified, resolvedDark, updateTheme } = useAuth();
+  const darkMode = resolvedDark;
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [searchOpen, setSearchOpen] = useState(false);
@@ -40,20 +37,6 @@ export function SiteLayout({ children }: SiteLayoutProps) {
     }
     return initial;
   });
-
-  useEffect(() => {
-    const root = document.documentElement;
-    if (darkMode) {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
-    try {
-      window.localStorage.setItem('vepari-theme', darkMode ? 'dark' : 'light');
-    } catch {
-      // Storage may be unavailable in restricted browsing modes.
-    }
-  }, [darkMode]);
 
   useEffect(() => {
     setDrawerOpen(false);
@@ -339,6 +322,25 @@ export function SiteLayout({ children }: SiteLayoutProps) {
               </button>
             </div>
             <div className="flex-1 overflow-y-auto">{renderNavTree()}</div>
+            <div className="border-t border-[#3B2F2A]/12 dark:border-[#C8A96B]/18 p-3.5 shrink-0">
+              {user ? (
+                <Link
+                  to={emailVerified ? '/app' : '/auth/verify-email'}
+                  onClick={() => setDrawerOpen(false)}
+                  className="w-full neo-btn-primary px-4 py-2.5 text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  {emailVerified ? 'Open Workspace' : 'Verify Email'}
+                </Link>
+              ) : (
+                <Link
+                  to="/auth/sign-in"
+                  onClick={() => setDrawerOpen(false)}
+                  className="w-full neo-btn-primary px-4 py-2.5 text-xs font-semibold flex items-center justify-center gap-2"
+                >
+                  Sign In
+                </Link>
+              )}
+            </div>
           </div>
         </div>
       )}
@@ -537,7 +539,7 @@ export function SiteLayout({ children }: SiteLayoutProps) {
                 </button>
                 <button
                   type="button"
-                  onClick={() => setDarkMode((prev) => !prev)}
+                  onClick={() => void updateTheme(darkMode ? 'light' : 'dark')}
                   aria-label={darkMode ? 'Switch to light theme' : 'Switch to dark theme'}
                   className="inline-flex h-10 w-10 sm:h-9 sm:w-9 items-center justify-center rounded-[6px] neo-btn-secondary shrink-0 cursor-pointer"
                 >
@@ -547,6 +549,26 @@ export function SiteLayout({ children }: SiteLayoutProps) {
                     <Moon className="h-4 w-4" aria-hidden="true" />
                   )}
                 </button>
+                {authReady && (
+                  user ? (
+                    <div className="inline-flex items-center gap-2 shrink-0">
+                      <Link
+                        to={emailVerified ? '/app' : '/auth/verify-email'}
+                        className="hidden sm:inline-flex h-9 items-center rounded-[6px] neo-btn-primary px-3.5 text-xs font-semibold whitespace-nowrap"
+                      >
+                        {emailVerified ? 'Workspace' : 'Verify Email'}
+                      </Link>
+                      <AccountMenu compact />
+                    </div>
+                  ) : (
+                    <Link
+                      to="/auth/sign-in"
+                      className="inline-flex h-10 sm:h-9 items-center rounded-[6px] neo-btn-primary px-3.5 text-xs font-semibold whitespace-nowrap shrink-0"
+                    >
+                      Sign In
+                    </Link>
+                  )
+                )}
               </div>
             </div>
           </header>

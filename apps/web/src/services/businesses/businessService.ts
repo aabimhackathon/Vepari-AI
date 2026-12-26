@@ -17,43 +17,88 @@ import {
 
 export type BusinessPermission =
   | 'BUSINESS_UPDATE'
+  | 'TEAM_MANAGE'
   | 'LEDGER_WRITE'
   | 'LEDGER_READ'
   | 'INVOICE_WRITE'
+  | 'EXPENSE_WRITE'
   | 'CREDIT_WRITE'
+  | 'DOCUMENT_WRITE'
+  | 'CAPITAL_WRITE'
+  | 'NETWORK_WRITE'
+  | 'MENTORSHIP_WRITE'
   | 'AUDIT_READ';
 
-const ROLE_PERMISSION_MATRIX: Record<VepariRoleCode, readonly BusinessPermission[]> = {
+/**
+ * Canonical role-to-permission contract aligned 1:1 with `firestore.rules`.
+ * Custom per-user permission overrides are intentionally deferred for this release.
+ */
+export const ROLE_MODULE_PERMISSIONS: Record<VepariRoleCode, readonly BusinessPermission[]> = {
   [VepariRoleCode.OWNER]: [
     'BUSINESS_UPDATE',
+    'TEAM_MANAGE',
     'LEDGER_WRITE',
     'LEDGER_READ',
     'INVOICE_WRITE',
+    'EXPENSE_WRITE',
     'CREDIT_WRITE',
+    'DOCUMENT_WRITE',
+    'CAPITAL_WRITE',
+    'NETWORK_WRITE',
+    'MENTORSHIP_WRITE',
     'AUDIT_READ',
   ],
   [VepariRoleCode.CO_FOUNDER]: [
     'BUSINESS_UPDATE',
+    'TEAM_MANAGE',
     'LEDGER_WRITE',
     'LEDGER_READ',
     'INVOICE_WRITE',
+    'EXPENSE_WRITE',
     'CREDIT_WRITE',
+    'DOCUMENT_WRITE',
+    'CAPITAL_WRITE',
+    'NETWORK_WRITE',
+    'MENTORSHIP_WRITE',
     'AUDIT_READ',
   ],
   [VepariRoleCode.FINANCE_MGR]: [
     'LEDGER_WRITE',
     'LEDGER_READ',
     'INVOICE_WRITE',
+    'EXPENSE_WRITE',
     'CREDIT_WRITE',
+    'DOCUMENT_WRITE',
+    'CAPITAL_WRITE',
     'AUDIT_READ',
   ],
-  [VepariRoleCode.ACCOUNTANT_CA]: ['LEDGER_WRITE', 'LEDGER_READ', 'AUDIT_READ'],
-  [VepariRoleCode.INVENTORY_OPS]: ['LEDGER_READ'],
-  [VepariRoleCode.SALES_STAFF]: ['LEDGER_READ', 'INVOICE_WRITE'],
+  [VepariRoleCode.ACCOUNTANT_CA]: [
+    'LEDGER_WRITE',
+    'LEDGER_READ',
+    'EXPENSE_WRITE',
+    'DOCUMENT_WRITE',
+    'AUDIT_READ',
+  ],
+  [VepariRoleCode.INVENTORY_OPS]: [],
+  [VepariRoleCode.SALES_STAFF]: ['INVOICE_WRITE', 'NETWORK_WRITE'],
   [VepariRoleCode.MENTOR]: ['LEDGER_READ'],
   [VepariRoleCode.INVESTOR]: ['LEDGER_READ'],
   [VepariRoleCode.SUPPORT_AGENT]: ['AUDIT_READ'],
 };
+
+const ROLE_PERMISSION_MATRIX = ROLE_MODULE_PERMISSIONS;
+
+export function computeFiscalYearCode(date: Date, fiscalStartMonth: number): string {
+  const safeMonth =
+    Number.isInteger(fiscalStartMonth) && fiscalStartMonth >= 1 && fiscalStartMonth <= 12
+      ? fiscalStartMonth
+      : 4;
+  const year = date.getUTCFullYear();
+  const month = date.getUTCMonth() + 1;
+  const startYear = month >= safeMonth ? year : year - 1;
+  const endYearShort = String((startYear + 1) % 100).padStart(2, '0');
+  return `FY${startYear}-${endYearShort}`;
+}
 
 export interface BusinessRecord {
   readonly id: string;
@@ -77,6 +122,7 @@ export interface BusinessMemoryProfileRecord {
 }
 
 export interface BusinessCounterpartyRecord {
+  readonly id?: string;
   readonly businessId: string;
   readonly kind: 'CUSTOMER' | 'SUPPLIER';
   readonly name: string;
@@ -88,10 +134,22 @@ export interface BusinessCounterpartyRecord {
 }
 
 export interface BusinessDocumentMetadata {
+  readonly id?: string;
   readonly businessId: string;
   readonly title: string;
-  readonly category: 'COMPLIANCE' | 'INVOICE' | 'AGREEMENT' | 'OTHER';
+  readonly category: 'COMPLIANCE' | 'INVOICE' | 'AGREEMENT' | 'LICENCE' | 'IDENTITY' | 'OTHER';
+  readonly docNumber?: string;
+  readonly issuer?: string;
+  readonly issueDate?: string;
+  readonly expiryDate?: string;
+  readonly status?: 'VALID' | 'EXPIRING_SOON' | 'EXPIRED' | 'ARCHIVED';
+  readonly version?: number;
+  readonly notes?: string;
+  readonly checklistKey?: string;
+  readonly sharedWithRoles?: readonly VepariRoleCode[];
+  readonly storagePath?: string;
   readonly createdAt?: unknown;
+  readonly updatedAt?: unknown;
 }
 
 export interface CreateBusinessInput {
@@ -134,7 +192,7 @@ export function validateCreateBusinessInput(
   if (!Number.isInteger(fiscalStartMonth) || fiscalStartMonth < 1 || fiscalStartMonth > 12) {
     return { ok: false, message: 'Fiscal start month must be an integer between 1 and 12.' };
   }
-  if (input.stateCode !== undefined && !/^[0-9]{2}$/.test(input.stateCode)) {
+  if (input.stateCode !== undefined && input.stateCode !== '' && !/^[0-9]{2}$/.test(input.stateCode)) {
     return { ok: false, message: 'State code must be a 2-digit GST state code.' };
   }
   return {
@@ -164,6 +222,7 @@ export async function createBusinessAtomically(
   const payloadHash = await sha256Hex(
     JSON.stringify({ businessId, ownerUid: user.uid, legalName, entityType, lifecycleStage }),
   );
+  const fiscalYearCode = computeFiscalYearCode(new Date(), fiscalStartMonth);
   const now = serverNow();
 
   await runFirestoreTransaction(`businesses/${businessId}`, async (tx, db) => {
@@ -188,6 +247,17 @@ export async function createBusinessAtomically(
       updatedAt: now,
     });
 
+    tx.set(doc(db, 'users', user.uid, 'memberships', businessId), {
+      uid: user.uid,
+      businessId,
+      legalName,
+      entityType,
+      lifecycleStage,
+      role: VepariRoleCode.OWNER,
+      status: 'ACTIVE',
+      updatedAt: now,
+    });
+
     tx.set(doc(db, 'businesses', businessId, 'profile', 'memory'), {
       businessId,
       udyamStatus: UdyamKybStatus.SELF_DECLARED,
@@ -199,7 +269,7 @@ export async function createBusinessAtomically(
 
     tx.set(doc(db, 'businesses', businessId, 'settings', 'fiscal_default'), {
       businessId,
-      fiscalYearCode: 'FY2026-27',
+      fiscalYearCode,
       periodStatus: 'OPEN',
       updatedAt: now,
     });

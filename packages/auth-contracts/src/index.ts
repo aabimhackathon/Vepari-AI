@@ -11,6 +11,8 @@ export enum VepariRoleCode {
 }
 
 export enum DeviceTrustTier {
+  FIREBASE_ID_TOKEN = 'FIREBASE_ID_TOKEN',
+  /** @deprecated Legacy cookie-based trust tier retained for backward compatibility. */
   SIGNED_BEARER_COOKIE = 'SIGNED_BEARER_COOKIE',
   HARDWARE_CRYPTOGRAPHIC_KEY = 'HARDWARE_CRYPTOGRAPHIC_KEY',
 }

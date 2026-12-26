@@ -173,13 +173,14 @@ service cloud.firestore {
 
     function isValidBusinessMember(data, businessId, memberId) {
       return data.keys().hasAll(['uid', 'businessId', 'role', 'status', 'createdAt', 'updatedAt'])
-        && data.keys().hasOnly(['uid', 'businessId', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'businessId', 'role', 'status', 'inviteTokenHash', 'createdAt', 'updatedAt'])
         && isValidId(data.uid)
         && data.uid == memberId
         && isValidId(data.businessId)
         && data.businessId == businessId
         && data.role in ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF', 'MENTOR', 'INVESTOR', 'SUPPORT_AGENT']
         && data.status in ['ACTIVE', 'REVOKED']
+        && (!('inviteTokenHash' in data) || isValidSha256(data.inviteTokenHash))
         && data.createdAt is timestamp
         && data.updatedAt is timestamp;
     }
@@ -312,14 +313,234 @@ service cloud.firestore {
 
     function isValidBusinessDocumentRef(data, businessId) {
       return data.keys().hasAll(['businessId', 'title', 'category', 'createdAt'])
-        && data.keys().hasOnly(['businessId', 'title', 'category', 'createdAt'])
+        && data.keys().hasOnly([
+          'businessId', 'title', 'category', 'docNumber', 'issuer', 'issueDate',
+          'expiryDate', 'status', 'version', 'notes', 'checklistKey',
+          'sharedWithRoles', 'storagePath', 'createdAt', 'updatedAt'
+        ])
         && isValidId(data.businessId)
         && data.businessId == businessId
         && data.title is string
         && data.title.size() >= 2
         && data.title.size() <= 160
-        && data.category in ['COMPLIANCE', 'INVOICE', 'AGREEMENT', 'OTHER']
-        && data.createdAt is timestamp;
+        && data.category in ['COMPLIANCE', 'INVOICE', 'AGREEMENT', 'LICENCE', 'IDENTITY', 'OTHER']
+        && (!('docNumber' in data) || (data.docNumber is string && data.docNumber.size() <= 80))
+        && (!('issuer' in data) || (data.issuer is string && data.issuer.size() <= 120))
+        && (!('issueDate' in data) || isValidDateString(data.issueDate))
+        && (!('expiryDate' in data) || isValidDateString(data.expiryDate))
+        && (!('status' in data) || data.status in ['VALID', 'EXPIRING_SOON', 'EXPIRED', 'ARCHIVED'])
+        && (!('version' in data) || (data.version is int && data.version >= 1 && data.version <= 999))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('checklistKey' in data) || (data.checklistKey is string && data.checklistKey.size() <= 80))
+        && (!('sharedWithRoles' in data) || (data.sharedWithRoles is list && data.sharedWithRoles.size() <= 9 && data.sharedWithRoles.hasOnly(['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF', 'MENTOR', 'INVESTOR', 'SUPPORT_AGENT'])))
+        && (!('storagePath' in data) || (data.storagePath is string && data.storagePath.size() <= 256))
+        && data.createdAt is timestamp
+        && (!('updatedAt' in data) || data.updatedAt is timestamp);
+    }
+
+    function isValidUserMembership(data, userId, businessId) {
+      return data.keys().hasAll(['uid', 'businessId', 'legalName', 'entityType', 'lifecycleStage', 'role', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'businessId', 'legalName', 'entityType', 'lifecycleStage', 'role', 'status', 'updatedAt'])
+        && data.uid == userId
+        && data.businessId == businessId
+        && data.legalName is string
+        && data.legalName.size() >= 2
+        && data.legalName.size() <= 200
+        && data.entityType is string
+        && data.lifecycleStage in ['EXPLORING', 'ESTABLISHING', 'OPERATING', 'PAUSED_CLOSED']
+        && data.role in ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF', 'MENTOR', 'INVESTOR', 'SUPPORT_AGENT']
+        && data.status in ['ACTIVE', 'REVOKED']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidBusinessInvite(data) {
+      return data.keys().hasAll(['businessId', 'businessLegalName', 'entityType', 'lifecycleStage', 'invitedEmailLower', 'role', 'status', 'createdBy', 'expiresAtIso', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'businessLegalName', 'entityType', 'lifecycleStage', 'invitedEmailLower', 'role', 'status', 'createdBy', 'acceptedByUid', 'expiresAtIso', 'expiresAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessLegalName is string
+        && data.businessLegalName.size() >= 2
+        && data.businessLegalName.size() <= 200
+        && data.invitedEmailLower is string
+        && data.invitedEmailLower.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$')
+        && data.role in ['CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF', 'MENTOR', 'INVESTOR', 'SUPPORT_AGENT']
+        && data.status in ['PENDING', 'ACCEPTED', 'REVOKED']
+        && isValidId(data.createdBy)
+        && data.expiresAtIso is string
+        && (!('expiresAt' in data) || data.expiresAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFundingApplication(data, businessId) {
+      return data.keys().hasAll(['businessId', 'title', 'provider', 'type', 'requestedAmountPaise', 'stage', 'updatedAt'])
+        && data.keys().hasOnly(['businessId', 'opportunityId', 'title', 'provider', 'type', 'requestedAmountPaise', 'stage', 'notes', 'updatedAt'])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && (!('opportunityId' in data) || isValidId(data.opportunityId))
+        && data.title is string
+        && data.title.size() >= 2
+        && data.title.size() <= 180
+        && data.provider is string
+        && data.provider.size() >= 2
+        && data.provider.size() <= 140
+        && data.type in ['GOVT_SCHEME', 'BANK_LOAN', 'NBFC_CREDIT', 'GRANT', 'EQUITY']
+        && data.requestedAmountPaise is int
+        && data.requestedAmountPaise > 0
+        && data.stage in ['DRAFT', 'READY_TO_SUBMIT', 'SUBMITTED', 'UNDER_REVIEW', 'APPROVED', 'REJECTED']
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidFundingOpportunity(data, oppId) {
+      return data.keys().hasAll(['id', 'title', 'provider', 'type', 'status', 'summary', 'minAmountPaise', 'maxAmountPaise', 'eligibleEntities', 'requiresUdyam', 'requiresPositiveProfit', 'updatedAt'])
+        && data.keys().hasOnly(['id', 'title', 'provider', 'type', 'status', 'summary', 'minAmountPaise', 'maxAmountPaise', 'eligibleEntities', 'requiresUdyam', 'requiresPositiveProfit', 'officialUrl', 'indicativeRateText', 'updatedAt'])
+        && isValidId(data.id)
+        && data.id == oppId
+        && data.title is string
+        && data.title.size() >= 2
+        && data.title.size() <= 180
+        && data.provider is string
+        && data.provider.size() >= 2
+        && data.provider.size() <= 140
+        && data.type in ['GOVT_SCHEME', 'BANK_LOAN', 'NBFC_CREDIT', 'GRANT', 'EQUITY']
+        && data.status in ['DRAFT', 'PUBLISHED', 'ARCHIVED']
+        && data.summary is string
+        && data.summary.size() >= 5
+        && data.summary.size() <= 1500
+        && data.minAmountPaise is int
+        && data.minAmountPaise >= 0
+        && data.maxAmountPaise is int
+        && data.maxAmountPaise >= data.minAmountPaise
+        && data.eligibleEntities is list
+        && data.eligibleEntities.size() <= 13
+        && data.requiresUdyam is bool
+        && data.requiresPositiveProfit is bool
+        && (!('officialUrl' in data) || isValidHttpsUrl(data.officialUrl))
+        && (!('indicativeRateText' in data) || (data.indicativeRateText is string && data.indicativeRateText.size() <= 120))
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidDirectoryProfile(data) {
+      return data.keys().hasAll(['ownerUid', 'businessName', 'sector', 'city', 'state', 'summary', 'skillsOrOfferings', 'visibility', 'verificationStatus', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'businessName', 'sector', 'city', 'state', 'summary', 'skillsOrOfferings', 'visibility', 'verificationStatus', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.businessName is string
+        && data.businessName.size() >= 2
+        && data.businessName.size() <= 140
+        && data.sector is string
+        && data.sector.size() <= 80
+        && data.city is string
+        && data.city.size() <= 80
+        && data.state is string
+        && data.state.size() <= 80
+        && data.summary is string
+        && data.summary.size() <= 600
+        && data.skillsOrOfferings is list
+        && data.skillsOrOfferings.size() <= 12
+        && data.visibility in ['PRIVATE', 'PUBLIC']
+        && data.verificationStatus in ['UNVERIFIED', 'VERIFIED']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkListing(data) {
+      return data.keys().hasAll(['ownerUid', 'businessName', 'kind', 'title', 'sector', 'city', 'details', 'tags', 'status', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'businessName', 'kind', 'title', 'sector', 'city', 'details', 'tags', 'status', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.businessName is string
+        && data.businessName.size() >= 2
+        && data.businessName.size() <= 140
+        && data.kind in ['CO_FOUNDER', 'SUPPLIER', 'BUYER', 'PARTNER', 'DISTRIBUTOR']
+        && data.title is string
+        && data.title.size() >= 2
+        && data.title.size() <= 160
+        && data.sector is string
+        && data.sector.size() <= 80
+        && data.city is string
+        && data.city.size() <= 80
+        && data.details is string
+        && data.details.size() <= 1000
+        && data.tags is list
+        && data.tags.size() <= 10
+        && data.status in ['ACTIVE', 'PAUSED']
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkEnquiry(data) {
+      return data.keys().hasAll(['senderUid', 'senderName', 'recipientUid', 'recipientName', 'subject', 'message', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['senderUid', 'senderName', 'recipientUid', 'recipientName', 'subject', 'message', 'listingId', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.senderUid)
+        && data.senderName is string
+        && data.senderName.size() >= 1
+        && data.senderName.size() <= 120
+        && isValidId(data.recipientUid)
+        && data.recipientName is string
+        && data.recipientName.size() >= 1
+        && data.recipientName.size() <= 120
+        && data.subject is string
+        && data.subject.size() >= 2
+        && data.subject.size() <= 180
+        && data.message is string
+        && data.message.size() >= 5
+        && data.message.size() <= 1200
+        && (!('listingId' in data) || isValidId(data.listingId))
+        && data.status in ['OPEN', 'ACCEPTED', 'DECLINED', 'ARCHIVED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidPublicMentor(data, mentorId) {
+      return data.keys().hasAll(['uid', 'displayName', 'headline', 'expertise', 'languages', 'city', 'experienceYears', 'bio', 'status', 'verified', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'headline', 'expertise', 'languages', 'city', 'experienceYears', 'bio', 'status', 'verified', 'updatedAt'])
+        && isValidId(data.uid)
+        && data.uid == mentorId
+        && data.displayName is string
+        && data.displayName.size() >= 2
+        && data.displayName.size() <= 120
+        && data.headline is string
+        && data.headline.size() >= 2
+        && data.headline.size() <= 180
+        && data.expertise is list
+        && data.expertise.size() <= 10
+        && data.languages is list
+        && data.languages.size() <= 10
+        && data.city is string
+        && data.city.size() <= 80
+        && data.experienceYears is int
+        && data.experienceYears >= 0
+        && data.experienceYears <= 60
+        && data.bio is string
+        && data.bio.size() <= 1200
+        && data.status in ['PENDING_REVIEW', 'APPROVED', 'SUSPENDED']
+        && data.verified is bool
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipBooking(data) {
+      return data.keys().hasAll(['founderUid', 'founderName', 'mentorUid', 'mentorName', 'topic', 'scheduledStartIso', 'durationMinutes', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['founderUid', 'founderName', 'mentorUid', 'mentorName', 'businessId', 'topic', 'scheduledStartIso', 'durationMinutes', 'status', 'sessionNotes', 'actionItems', 'createdAt', 'updatedAt'])
+        && isValidId(data.founderUid)
+        && data.founderName is string
+        && data.founderName.size() >= 1
+        && data.founderName.size() <= 120
+        && isValidId(data.mentorUid)
+        && data.mentorName is string
+        && data.mentorName.size() >= 1
+        && data.mentorName.size() <= 120
+        && (!('businessId' in data) || isValidId(data.businessId))
+        && data.topic is string
+        && data.topic.size() >= 2
+        && data.topic.size() <= 200
+        && data.scheduledStartIso is string
+        && data.scheduledStartIso.size() >= 10
+        && data.scheduledStartIso.size() <= 40
+        && data.durationMinutes is int
+        && data.durationMinutes >= 15
+        && data.durationMinutes <= 180
+        && data.status in ['REQUESTED', 'CONFIRMED', 'COMPLETED', 'CANCELLED']
+        && (!('sessionNotes' in data) || (data.sessionNotes is string && data.sessionNotes.size() <= 2000))
+        && (!('actionItems' in data) || (data.actionItems is list && data.actionItems.size() <= 20))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
     }
 
     function isValidActivityLog(data, businessId) {
@@ -634,6 +855,67 @@ service cloud.firestore {
           && isOwner(userId)
           && isUserNotSuspended(userId);
       }
+
+      match /memberships/{businessId} {
+        allow get, list: if isValidId(userId) && isOwner(userId);
+        allow create, update: if isValidId(userId)
+          && isValidId(businessId)
+          && isVerifiedUser()
+          && isValidUserMembership(incoming(), userId, businessId)
+          && incoming().updatedAt == request.time
+          && (isOwner(userId) || hasBusinessRole(businessId, ['OWNER']))
+          && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(userId)).data.role == incoming().role
+          && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(userId)).data.status == incoming().status;
+        allow delete: if false;
+      }
+    }
+
+    // 10B. UID-Free Hashed Business Invitations
+    match /businessInvites/{tokenHash} {
+      allow get: if tokenHash.matches('^[a-f0-9]{64}$')
+        && isVerifiedUser()
+        && (existing().createdBy == request.auth.uid
+          || hasBusinessRole(existing().businessId, ['OWNER', 'CO_FOUNDER'])
+          || (('email' in request.auth.token) && existing().invitedEmailLower == request.auth.token.email.lower()));
+      allow list: if isVerifiedUser()
+        && (existing().createdBy == request.auth.uid
+          || hasBusinessRole(existing().businessId, ['OWNER', 'CO_FOUNDER']));
+      allow create: if tokenHash.matches('^[a-f0-9]{64}$')
+        && isVerifiedUser()
+        && isValidBusinessInvite(incoming())
+        && incoming().createdBy == request.auth.uid
+        && incoming().status == 'PENDING'
+        && !('acceptedByUid' in incoming())
+        && hasBusinessRole(incoming().businessId, ['OWNER', 'CO_FOUNDER'])
+        && ('expiresAt' in incoming())
+        && incoming().expiresAt is timestamp
+        && incoming().expiresAt > request.time
+        && incoming().expiresAt <= request.time + duration.value(31, 'd')
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if tokenHash.matches('^[a-f0-9]{64}$')
+        && isVerifiedUser()
+        && isValidBusinessInvite(incoming())
+        && incoming().businessId == existing().businessId
+        && incoming().invitedEmailLower == existing().invitedEmailLower
+        && incoming().role == existing().role
+        && incoming().createdBy == existing().createdBy
+        && incoming().expiresAtIso == existing().expiresAtIso
+        && (!('expiresAt' in existing()) || incoming().expiresAt == existing().expiresAt)
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().status == 'PENDING'
+            && incoming().status == 'REVOKED'
+            && hasBusinessRole(existing().businessId, ['OWNER', 'CO_FOUNDER']))
+          || (existing().status == 'PENDING'
+            && incoming().status == 'ACCEPTED'
+            && incoming().acceptedByUid == request.auth.uid
+            && ('email' in request.auth.token)
+            && existing().invitedEmailLower == request.auth.token.email.lower()
+            && (!('expiresAt' in existing()) || existing().expiresAt > request.time))
+        );
+      allow delete: if false;
     }
 
     // 11. Multi-Tenant Businesses & 14 Master-Gated Subcollections
@@ -649,13 +931,20 @@ service cloud.firestore {
         && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role == 'OWNER'
         && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.status == 'ACTIVE';
       allow update: if isValidId(businessId)
-        && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER'])
         && isValidBusiness(incoming(), businessId)
         && incoming().id == existing().id
-        && incoming().ownerUid == existing().ownerUid
         && incoming().createdAt == existing().createdAt
-        && incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'entityType', 'lifecycleStage', 'fiscalStartMonth', 'updatedAt'])
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          (hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER'])
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['legalName', 'entityType', 'lifecycleStage', 'fiscalStartMonth', 'updatedAt']))
+          || (hasBusinessRole(businessId, ['OWNER'])
+            && existing().ownerUid == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly(['ownerUid', 'updatedAt'])
+            && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(incoming().ownerUid)).data.role == 'OWNER'
+            && getAfter(/databases/$(database)/documents/businesses/$(businessId)/members/$(incoming().ownerUid)).data.status == 'ACTIVE')
+        );
       allow delete: if false;
 
       match /members/{memberId} {
@@ -675,6 +964,21 @@ service cloud.firestore {
               && incoming().status == 'ACTIVE'
               && getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == request.auth.uid)
             || hasBusinessRole(businessId, ['OWNER'])
+            || (hasBusinessRole(businessId, ['CO_FOUNDER']) && incoming().role != 'OWNER')
+            || (isOwner(memberId)
+              && incoming().role != 'OWNER'
+              && incoming().status == 'ACTIVE'
+              && ('inviteTokenHash' in incoming())
+              && isValidSha256(incoming().inviteTokenHash)
+              && ('email' in request.auth.token)
+              && get(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.status == 'PENDING'
+              && get(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.businessId == businessId
+              && get(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.role == incoming().role
+              && get(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.invitedEmailLower == request.auth.token.email.lower()
+              && (!('expiresAt' in get(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data)
+                || get(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.expiresAt > request.time)
+              && getAfter(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.status == 'ACCEPTED'
+              && getAfter(/databases/$(database)/documents/businessInvites/$(incoming().inviteTokenHash)).data.acceptedByUid == request.auth.uid)
           );
         allow update: if isValidId(businessId)
           && isValidId(memberId)
@@ -684,6 +988,8 @@ service cloud.firestore {
           && incoming().businessId == existing().businessId
           && incoming().createdAt == existing().createdAt
           && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt'])
+          && (incoming().role != 'OWNER' || getAfter(/databases/$(database)/documents/businesses/$(businessId)).data.ownerUid == memberId)
+          && !(memberId == request.auth.uid && incoming().status == 'REVOKED')
           && incoming().updatedAt == request.time;
         allow delete: if isValidId(businessId)
           && isValidId(memberId)
@@ -902,16 +1208,57 @@ service cloud.firestore {
       }
 
       match /documents/{documentId} {
-        allow get: if isValidId(businessId) && isValidId(documentId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow get: if isValidId(businessId)
+          && isValidId(documentId)
+          && isActiveBusinessMember(businessId)
+          && (hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF'])
+            || ('sharedWithRoles' in existing()
+              && existing().sharedWithRoles.hasAny([get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role])));
+        allow list: if isActiveBusinessMember(businessId)
+          && existing().businessId == businessId
+          && (hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF'])
+            || ('sharedWithRoles' in existing()
+              && existing().sharedWithRoles.hasAny([get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role])));
         allow create: if isValidId(businessId)
           && isValidId(documentId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
           && isBusinessOperational(businessId)
           && isValidBusinessDocumentRef(incoming(), businessId)
           && incoming().createdAt == request.time;
-        allow update: if false;
+        allow update: if isValidId(businessId)
+          && isValidId(documentId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
+          && isBusinessOperational(businessId)
+          && isValidBusinessDocumentRef(incoming(), businessId)
+          && incoming().businessId == existing().businessId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time;
         allow delete: if isValidId(businessId) && isValidId(documentId) && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER']);
+      }
+
+      match /fundingApplications/{appId} {
+        allow get, list: if isValidId(businessId)
+          && isActiveBusinessMember(businessId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'MENTOR', 'INVESTOR']);
+        allow create, update: if isValidId(businessId)
+          && isValidId(appId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR'])
+          && isBusinessOperational(businessId)
+          && isValidFundingApplication(incoming(), businessId)
+          && incoming().updatedAt == request.time;
+        allow delete: if isValidId(businessId) && isValidId(appId) && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER']);
+      }
+
+      match /lifecyclePlans/{docId} {
+        allow get, list: if isValidId(businessId) && isActiveBusinessMember(businessId);
+        allow create, update: if isValidId(businessId)
+          && docId in ['explore', 'establish', 'grow']
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER'])
+          && isBusinessOperational(businessId)
+          && incoming().businessId == businessId
+          && incoming().keys().size() <= 16
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
       }
 
       match /notifications/{notificationId} {
@@ -970,6 +1317,184 @@ service cloud.firestore {
           );
         allow delete: if false;
       }
+    }
+
+    // 12. Capital Pillar — Admin-curated funding opportunities
+    match /publicFundingOpportunities/{oppId} {
+      allow get, list: if existing().status == 'PUBLISHED'
+        || isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER', 'CONTENT_EDITOR']);
+      allow create, update: if isValidId(oppId)
+        && isAdminRole(['SUPER_ADMIN', 'CONTENT_PUBLISHER'])
+        && isValidFundingOpportunity(incoming(), oppId)
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(oppId) && isAdminRole(['SUPER_ADMIN']);
+    }
+
+    // 13. Network Pillar — Strictly opt-in public directory & B2B collaboration
+    match /publicDirectoryProfiles/{profileId} {
+      allow get, list: if existing().visibility == 'PUBLIC'
+        || (isVerifiedUser() && existing().ownerUid == request.auth.uid)
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(profileId)
+        && isVerifiedUser()
+        && isValidDirectoryProfile(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().visibility in ['PRIVATE', 'PUBLIC']
+        && incoming().verificationStatus == 'UNVERIFIED'
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(profileId)
+        && isVerifiedUser()
+        && isValidDirectoryProfile(incoming())
+        && incoming().updatedAt == request.time
+        && ((existing().ownerUid == request.auth.uid
+            && incoming().ownerUid == existing().ownerUid
+            && incoming().verificationStatus == existing().verificationStatus)
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(profileId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid)
+          || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkListings/{listingId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().status == 'ACTIVE'
+          || existing().ownerUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(listingId)
+        && isVerifiedUser()
+        && isValidNetworkListing(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status in ['ACTIVE', 'PAUSED']
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listingId)
+        && isVerifiedUser()
+        && isValidNetworkListing(incoming())
+        && incoming().updatedAt == request.time
+        && ((existing().ownerUid == request.auth.uid && incoming().ownerUid == existing().ownerUid)
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(listingId)
+        && ((isVerifiedUser() && existing().ownerUid == request.auth.uid)
+          || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkEnquiries/{enquiryId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().senderUid == request.auth.uid
+          || existing().recipientUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(enquiryId)
+        && isVerifiedUser()
+        && isValidNetworkEnquiry(incoming())
+        && incoming().senderUid == request.auth.uid
+        && incoming().recipientUid != request.auth.uid
+        && incoming().status == 'OPEN'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(enquiryId)
+        && isVerifiedUser()
+        && isValidNetworkEnquiry(incoming())
+        && incoming().senderUid == existing().senderUid
+        && incoming().recipientUid == existing().recipientUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().updatedAt == request.time
+        && (
+          (existing().recipientUid == request.auth.uid
+            && existing().status == 'OPEN'
+            && incoming().status in ['ACCEPTED', 'DECLINED', 'ARCHIVED'])
+          || (existing().senderUid == request.auth.uid
+            && existing().status == 'OPEN'
+            && incoming().status == 'ARCHIVED')
+          || ((existing().recipientUid == request.auth.uid || existing().senderUid == request.auth.uid)
+            && incoming().status == 'ARCHIVED')
+        );
+      allow delete: if false;
+    }
+
+    match /networkConnections/{connectionId} {
+      allow get, list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN']));
+      allow create: if isValidId(connectionId)
+        && isVerifiedUser()
+        && incoming().keys().hasAll(['enquiryId', 'participantUids', 'participantNames', 'context', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['enquiryId', 'participantUids', 'participantNames', 'context', 'createdAt', 'updatedAt'])
+        && isValidId(incoming().enquiryId)
+        && incoming().participantUids is list
+        && incoming().participantUids.size() == 2
+        && request.auth.uid in incoming().participantUids
+        && incoming().participantNames is list
+        && incoming().participantNames.size() == 2
+        && incoming().context is string
+        && incoming().context.size() <= 200
+        && exists(/databases/$(database)/documents/networkEnquiries/$(incoming().enquiryId))
+        && get(/databases/$(database)/documents/networkEnquiries/$(incoming().enquiryId)).data.recipientUid == request.auth.uid
+        && get(/databases/$(database)/documents/networkEnquiries/$(incoming().enquiryId)).data.senderUid in incoming().participantUids
+        && get(/databases/$(database)/documents/networkEnquiries/$(incoming().enquiryId)).data.recipientUid in incoming().participantUids
+        && getAfter(/databases/$(database)/documents/networkEnquiries/$(incoming().enquiryId)).data.status == 'ACCEPTED'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(connectionId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().participantUids
+        && incoming().participantUids == existing().participantUids
+        && incoming().enquiryId == existing().enquiryId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['context', 'updatedAt'])
+        && incoming().context is string
+        && incoming().context.size() <= 200
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    // 14. Mentorship Pillar — Admin-verified mentor directory & scoped bookings
+    match /publicMentors/{mentorId} {
+      allow get, list: if existing().status == 'APPROVED'
+        || (isVerifiedUser() && existing().uid == request.auth.uid)
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(mentorId)
+        && isVerifiedUser()
+        && mentorId == request.auth.uid
+        && isValidPublicMentor(incoming(), mentorId)
+        && incoming().status == 'PENDING_REVIEW'
+        && incoming().verified == false
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mentorId)
+        && isVerifiedUser()
+        && isValidPublicMentor(incoming(), mentorId)
+        && incoming().updatedAt == request.time
+        && ((existing().uid == request.auth.uid
+            && incoming().uid == existing().uid
+            && incoming().status == existing().status
+            && incoming().verified == existing().verified)
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(mentorId) && isAdminRole(['SUPER_ADMIN']);
+    }
+
+    match /mentorshipBookings/{bookingId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().founderUid == request.auth.uid
+          || existing().mentorUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN']));
+      allow create: if isValidId(bookingId)
+        && isVerifiedUser()
+        && isValidMentorshipBooking(incoming())
+        && incoming().founderUid == request.auth.uid
+        && incoming().mentorUid != request.auth.uid
+        && incoming().status == 'REQUESTED'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(bookingId)
+        && isVerifiedUser()
+        && isValidMentorshipBooking(incoming())
+        && (existing().founderUid == request.auth.uid || existing().mentorUid == request.auth.uid)
+        && incoming().founderUid == existing().founderUid
+        && incoming().mentorUid == existing().mentorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'sessionNotes', 'actionItems', 'updatedAt'])
+        && (!(existing().status in ['COMPLETED', 'CANCELLED']) || incoming().status == existing().status)
+        && (incoming().status != 'CONFIRMED' || existing().status == 'CONFIRMED' || existing().mentorUid == request.auth.uid)
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }

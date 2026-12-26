@@ -53,3 +53,9 @@ service-account*.json
 npm-debug.log*
 pnpm-debug.log*
 .aistudio/
+
+# Playwright E2E Artifacts
+playwright-report/
+test-results/
+blob-report/
+e2e/.auth/

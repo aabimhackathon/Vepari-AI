@@ -1,10 +1,14 @@
 import { SUPPORTED_LANGUAGES } from '@vepari/i18n-heritage';
+import type { User } from 'firebase/auth';
 import {
+  createDocumentSafe,
+  deleteDocumentSafe,
   getDocumentOrNull,
   getFirebaseAuth,
   serverNow,
-  setDocumentSafe,
+  updateDocumentSafe,
 } from '../../lib/firebase/index.ts';
+import { buildSyncedUserProfilePayload, sanitizeDisplayName } from '../auth/authValidation.ts';
 
 export type UserAccountStatus = 'ACTIVE' | 'SUSPENDED' | 'PENDING_DELETION';
 export type ThemePreference = 'light' | 'dark' | 'system';
@@ -45,7 +49,7 @@ export function validateUserProfilePatch(
   } = {};
 
   if (patch.displayName !== undefined) {
-    const trimmed = patch.displayName.replace(/[\u0000-\u001F\u007F]+/g, ' ').trim();
+    const trimmed = sanitizeDisplayName(patch.displayName);
     if (trimmed.length < 1 || trimmed.length > 100) {
       return { ok: false, message: 'Display name must be between 1 and 100 characters.' };
     }
@@ -76,9 +80,50 @@ export async function getUserProfile(uid: string): Promise<UserProfileRecord | n
   return getDocumentOrNull<UserProfileRecord>(`users/${uid}`);
 }
 
+/**
+ * Synchronizes `/users/{uid}` after verified sign-in.
+ * - Skips write entirely when email is not verified (`firestore.rules` requires `isVerifiedUser()`).
+ * - Preserves existing user preferences and displayName on return logins while refreshing `lastLoginAt`.
+ * - Never attempts to mutate a `SUSPENDED` account.
+ */
+export async function syncAuthenticatedUserProfile(
+  user: User,
+  localTheme?: ThemePreference,
+): Promise<UserProfileRecord | null> {
+  if (!user.emailVerified) {
+    return null;
+  }
+
+  const existing = await getUserProfile(user.uid);
+  const now = serverNow();
+  const plan = buildSyncedUserProfilePayload(
+    {
+      uid: user.uid,
+      email: user.email,
+      displayName: user.displayName,
+      photoURL: user.photoURL,
+      localTheme,
+      existingProfile: existing,
+    },
+    now,
+  );
+
+  if (plan.mode === 'skip') {
+    return existing;
+  }
+
+  if (plan.mode === 'create') {
+    await createDocumentSafe(`users/${user.uid}`, plan.data);
+  } else {
+    await updateDocumentSafe(`users/${user.uid}`, plan.data);
+  }
+
+  return getUserProfile(user.uid);
+}
+
 export async function upsertCurrentUserProfile(
   patch: UserProfilePatchInput,
-): Promise<{ ok: true } | { ok: false; message: string }> {
+): Promise<{ ok: true; profile?: UserProfileRecord | null } | { ok: false; message: string }> {
   const auth = getFirebaseAuth();
   const user = auth?.currentUser;
   if (!user || !user.emailVerified) {
@@ -89,17 +134,18 @@ export async function upsertCurrentUserProfile(
   if (!validated.ok) return validated;
 
   const existing = await getUserProfile(user.uid);
+  if (existing?.accountStatus === 'SUSPENDED') {
+    return { ok: false, message: 'Suspended accounts cannot modify profile settings.' };
+  }
+
   const now = serverNow();
 
   if (!existing) {
-    await setDocumentSafe(`users/${user.uid}`, {
+    const cleanName = validated.value.displayName ?? (user.displayName ? sanitizeDisplayName(user.displayName).slice(0, 100) : undefined);
+    await createDocumentSafe(`users/${user.uid}`, {
       uid: user.uid,
-      ...(user.email ? { email: user.email } : {}),
-      ...(validated.value.displayName
-        ? { displayName: validated.value.displayName }
-        : user.displayName
-          ? { displayName: user.displayName.slice(0, 100) }
-          : {}),
+      ...(user.email ? { email: user.email.trim().toLowerCase() } : {}),
+      ...(cleanName ? { displayName: cleanName } : {}),
       ...(user.photoURL && user.photoURL.startsWith('https://')
         ? { photoURL: user.photoURL.slice(0, 500) }
         : {}),
@@ -111,23 +157,41 @@ export async function upsertCurrentUserProfile(
       lastLoginAt: now,
     });
   } else {
-    await setDocumentSafe(
-      `users/${user.uid}`,
-      {
-        ...(validated.value.displayName !== undefined
-          ? { displayName: validated.value.displayName }
-          : {}),
-        ...(validated.value.preferredLanguage !== undefined
-          ? { preferredLanguage: validated.value.preferredLanguage }
-          : {}),
-        ...(validated.value.themePreference !== undefined
-          ? { themePreference: validated.value.themePreference }
-          : {}),
-        updatedAt: now,
-      },
-      { merge: true },
-    );
+    const updatePatch: Record<string, unknown> = {
+      updatedAt: now,
+      ...(validated.value.displayName !== undefined
+        ? { displayName: validated.value.displayName }
+        : {}),
+      ...(validated.value.preferredLanguage !== undefined
+        ? { preferredLanguage: validated.value.preferredLanguage }
+        : {}),
+      ...(validated.value.themePreference !== undefined
+        ? { themePreference: validated.value.themePreference }
+        : {}),
+    };
+    await updateDocumentSafe(`users/${user.uid}`, updatePatch);
   }
 
-  return { ok: true };
+  const refreshed = await getUserProfile(user.uid);
+  return { ok: true, profile: refreshed };
+}
+
+export async function updateCurrentUserThemePreference(
+  themePreference: ThemePreference,
+): Promise<{ ok: true } | { ok: false; message: string }> {
+  const result = await upsertCurrentUserProfile({ themePreference });
+  return result.ok ? { ok: true } : result;
+}
+
+export async function deleteCurrentUserProfile(): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user || !user.emailVerified) {
+    return;
+  }
+  const existing = await getUserProfile(user.uid);
+  if (!existing || existing.accountStatus === 'SUSPENDED') {
+    return;
+  }
+  await deleteDocumentSafe(`users/${user.uid}`);
 }

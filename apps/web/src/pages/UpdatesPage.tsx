@@ -108,19 +108,30 @@ export default function UpdatesPage({ view = 'all', isArticle = false }: Updates
   const { slug } = useParams<{ slug?: string }>();
   const [liveItems, setLiveItems] = useState<PublicCmsArticleSummary[] | null>(null);
   const [liveArticle, setLiveArticle] = useState<PublicCmsArticleDetail | null>(null);
+  const [cmsLoading, setCmsLoading] = useState(false);
 
   useEffect(() => {
     let active = true;
     if (isArticle && slug) {
       setLiveArticle(null);
-      void fetchPublishedArticle(slug).then((data) => {
-        if (active && data) setLiveArticle(data);
-      });
+      setCmsLoading(true);
+      void fetchPublishedArticle(slug)
+        .then((data) => {
+          if (active && data) setLiveArticle(data);
+        })
+        .finally(() => {
+          if (active) setCmsLoading(false);
+        });
     } else if (!isArticle) {
       setLiveItems(null);
-      void fetchPublishedUpdates(view).then((items) => {
-        if (active && items) setLiveItems(items);
-      });
+      setCmsLoading(true);
+      void fetchPublishedUpdates(view)
+        .then((items) => {
+          if (active && items) setLiveItems(items);
+        })
+        .finally(() => {
+          if (active) setCmsLoading(false);
+        });
     }
     return () => {
       active = false;
@@ -361,7 +372,11 @@ export default function UpdatesPage({ view = 'all', isArticle = false }: Updates
             </p>
           </div>
           <div className="lg:col-span-3 lg:text-right font-mono-tabular text-[10.5px] uppercase tracking-[0.1em] text-[#7D622D] dark:text-[#C8A96B]">
-            {hasLiveResults ? 'Live CMS Feed' : 'Verified Static Log'}
+            {cmsLoading
+              ? 'Checking CMS…'
+              : hasLiveResults
+                ? 'Live CMS Feed'
+                : 'Verified Static Log'}
           </div>
         </div>
 
