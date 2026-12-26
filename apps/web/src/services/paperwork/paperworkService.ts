@@ -293,7 +293,7 @@ export async function createVaultDocument(
     ...(input.sharedWithRoles && input.sharedWithRoles.length > 0
       ? { sharedWithRoles: [...new Set(input.sharedWithRoles)] }
       : {}),
-    ...(input.storagePath?.trim() ? { storagePath: input.storagePath.trim().slice(0, 260) } : {}),
+    ...(input.storagePath?.trim() ? { storagePath: input.storagePath.trim().slice(0, 256) } : {}),
     createdAt: now,
     updatedAt: now,
   });

@@ -796,8 +796,8 @@ service cloud.firestore {
           && isValidId(prefId)
           && (isOwner(userId) || isAdminRole(['SUPER_ADMIN']))
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if isOwner(userId)
-          && existing().ownerId == request.auth.uid
+        allow list: if isValidId(userId)
+          && isOwner(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
         allow create: if isValidId(userId)
           && isValidId(prefId)
@@ -828,8 +828,8 @@ service cloud.firestore {
           && isValidId(deviceId)
           && isOwner(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
-        allow list: if isOwner(userId)
-          && existing().ownerId == request.auth.uid
+        allow list: if isValidId(userId)
+          && isOwner(userId)
           && exists(/databases/$(database)/documents/users/$(userId));
         allow create: if isValidId(userId)
           && isValidId(deviceId)
@@ -951,7 +951,7 @@ service cloud.firestore {
         allow get: if isValidId(businessId)
           && isValidId(memberId)
           && (isOwner(memberId) || isActiveBusinessMember(businessId));
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(memberId)
           && isVerifiedUser()
@@ -999,7 +999,7 @@ service cloud.firestore {
 
       match /profile/{docId} {
         allow get: if isValidId(businessId) && isValidId(docId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create, update: if isValidId(businessId)
           && isValidId(docId)
           && isVerifiedUser()
@@ -1014,7 +1014,7 @@ service cloud.firestore {
 
       match /customers/{customerId} {
         allow get: if isValidId(businessId) && isValidId(customerId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create, update: if isValidId(businessId)
           && isValidId(customerId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'SALES_STAFF'])
@@ -1026,7 +1026,7 @@ service cloud.firestore {
 
       match /suppliers/{supplierId} {
         allow get: if isValidId(businessId) && isValidId(supplierId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create, update: if isValidId(businessId)
           && isValidId(supplierId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'INVENTORY_OPS'])
@@ -1038,7 +1038,7 @@ service cloud.firestore {
 
       match /accounts/{accountId} {
         allow get: if isValidId(businessId) && isValidId(accountId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(accountId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
@@ -1077,7 +1077,7 @@ service cloud.firestore {
 
       match /transactions/{transactionId} {
         allow get: if isValidId(businessId) && isValidId(transactionId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(transactionId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
@@ -1114,7 +1114,7 @@ service cloud.firestore {
 
       match /ledgerEntries/{entryId} {
         allow get: if isValidId(businessId) && isValidId(entryId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(entryId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
@@ -1130,7 +1130,7 @@ service cloud.firestore {
 
       match /invoices/{invoiceId} {
         allow get: if isValidId(businessId) && isValidId(invoiceId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(invoiceId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'SALES_STAFF'])
@@ -1159,7 +1159,7 @@ service cloud.firestore {
 
       match /expenses/{expenseId} {
         allow get: if isValidId(businessId) && isValidId(expenseId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(expenseId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
@@ -1188,7 +1188,7 @@ service cloud.firestore {
 
       match /creditRecords/{recordId} {
         allow get: if isValidId(businessId) && isValidId(recordId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(recordId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR'])
@@ -1213,12 +1213,11 @@ service cloud.firestore {
           && isActiveBusinessMember(businessId)
           && (hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF'])
             || ('sharedWithRoles' in existing()
-              && existing().sharedWithRoles.hasAny([get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role])));
-        allow list: if isActiveBusinessMember(businessId)
-          && existing().businessId == businessId
+              && get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role in existing().sharedWithRoles));
+        allow list: if isValidId(businessId)
+          && isActiveBusinessMember(businessId)
           && (hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'INVENTORY_OPS', 'SALES_STAFF'])
-            || ('sharedWithRoles' in existing()
-              && existing().sharedWithRoles.hasAny([get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role])));
+            || get(/databases/$(database)/documents/businesses/$(businessId)/members/$(request.auth.uid)).data.role in existing().sharedWithRoles);
         allow create: if isValidId(businessId)
           && isValidId(documentId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA'])
@@ -1263,7 +1262,7 @@ service cloud.firestore {
 
       match /notifications/{notificationId} {
         allow get: if isValidId(businessId) && isValidId(notificationId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create, delete: if false;
         allow update: if isValidId(businessId)
           && isValidId(notificationId)
@@ -1276,8 +1275,8 @@ service cloud.firestore {
         allow get: if isValidId(businessId)
           && isValidId(activityId)
           && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'SUPPORT_AGENT']);
-        allow list: if hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'SUPPORT_AGENT'])
-          && existing().businessId == businessId;
+        allow list: if isValidId(businessId)
+          && hasBusinessRole(businessId, ['OWNER', 'CO_FOUNDER', 'FINANCE_MGR', 'ACCOUNTANT_CA', 'SUPPORT_AGENT']);
         allow create: if isValidId(businessId)
           && isValidId(activityId)
           && isVerifiedUser()
@@ -1292,7 +1291,7 @@ service cloud.firestore {
 
       match /settings/{settingId} {
         allow get: if isValidId(businessId) && isValidId(settingId) && isActiveBusinessMember(businessId);
-        allow list: if isActiveBusinessMember(businessId) && existing().businessId == businessId;
+        allow list: if isValidId(businessId) && isActiveBusinessMember(businessId);
         allow create: if isValidId(businessId)
           && isValidId(settingId)
           && isVerifiedUser()

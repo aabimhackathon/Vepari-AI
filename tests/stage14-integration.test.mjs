@@ -209,7 +209,7 @@ test('Stage14 static security guard verification on firestore.rules', () => {
   const rules = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
   assert.match(rules, /match \/memberships\/\{businessId\}[\s\S]*?\(isOwner\(userId\) \|\| hasBusinessRole\(businessId, \['OWNER'\]\)\)/);
   assert.match(rules, /existing\(\)\.expiresAt > request\.time/);
-  assert.match(rules, /match \/documents\/\{documentId\}[\s\S]*?allow list:[\s\S]*?sharedWithRoles\.hasAny/);
+  assert.match(rules, /match \/documents\/\{documentId\}[\s\S]*?allow list:[\s\S]*?in existing\(\)\.sharedWithRoles/);
   assert.match(rules, /hasBusinessRole\(businessId, \['OWNER'\]\)[\s\S]*?affectedKeys\(\)\.hasOnly\(\['role', 'status', 'updatedAt'\]\)/);
   assert.match(rules, /function isValidFundingApplication/);
   assert.match(rules, /function isValidFundingOpportunity/);

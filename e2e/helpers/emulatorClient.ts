@@ -204,7 +204,7 @@ export async function seedVerifiedAuthUser(params: {
   email: string;
   password: string;
   displayName: string;
-  adminRole?: 'SUPER_ADMIN' | 'CONTENT_PUBLISHER' | 'SUPPORT_ADMIN';
+  adminRole?: 'SUPER_ADMIN' | 'CONTENT_PUBLISHER' | 'CONTENT_EDITOR' | 'ENQUIRY_MANAGER';
 }): Promise<SeededUser> {
   const signUpRes = await fetch(
     `${AUTH_BASE}/identitytoolkit.googleapis.com/v1/accounts:signUp?key=${encodeURIComponent(EMULATOR_API_KEY)}`,
@@ -252,18 +252,17 @@ export async function seedVerifiedAuthUser(params: {
     email: params.email.trim().toLowerCase(),
     displayName: params.displayName,
     accountStatus: 'ACTIVE',
-    emailVerified: true,
-    preferredLanguage: 'en',
+    preferredLanguage: 'en-IN',
+    themePreference: 'system',
     createdAt: now,
     updatedAt: now,
     lastLoginAt: now,
   });
 
   if (params.adminRole) {
-    await seedFirestoreDocument(`adminRoles/${uid}`, {
+    await seedFirestoreDocument(`admins/${uid}`, {
       role: params.adminRole,
-      grantedAt: now,
-      grantedBy: 'e2e-seed',
+      createdAt: now,
     });
   }
 
@@ -283,14 +282,18 @@ export async function seedBaselinePublicContent(): Promise<void> {
     slug: 'vepari-e2e-launch-note',
     category: 'ANNOUNCEMENTS',
     status: 'PUBLISHED',
+    published: true,
     title: 'Vepari AI Platform Readiness Update',
     summary: 'Structured double-entry accounting, Paperwork Vault, and Business Growth Network update.',
     body: 'Verified public announcement seeded strictly in the local Firebase emulator for E2E verification.',
+    seoTitle: 'Vepari AI Platform Readiness Update',
+    seoDescription: 'Structured double-entry accounting, Paperwork Vault, and Business Growth Network update for MSMEs.',
     publishedAt: now,
     updatedAt: now,
   });
 
   await seedFirestoreDocument('publicFundingOpportunities/opp-mudra-e2e', {
+    id: 'opp-mudra-e2e',
     title: 'PMMY Mudra Shishu Working Capital (Indicative)',
     provider: 'Scheduled Public Sector Banks',
     type: 'GOVT_SCHEME',
@@ -298,7 +301,7 @@ export async function seedBaselinePublicContent(): Promise<void> {
     summary: 'Collateral-free micro enterprise working capital scheme reference entry.',
     minAmountPaise: 5_000_000,
     maxAmountPaise: 50_000_000,
-    eligibleEntities: ['SOLE_PROPRIETORSHIP', 'PARTNERSHIP', 'LLP', 'PRIVATE_LIMITED'],
+    eligibleEntities: ['SOLE_PROPRIETORSHIP', 'PARTNERSHIP_FIRM', 'LLP', 'PRIVATE_LIMITED'],
     requiresUdyam: true,
     requiresPositiveProfit: false,
     indicativeRateText: 'Indicative 8.5% – 12.0% p.a.',
@@ -306,7 +309,7 @@ export async function seedBaselinePublicContent(): Promise<void> {
   });
 
   await seedFirestoreDocument('publicMentors/mentor-e2e-1', {
-    uid: 'seed-mentor-uid-1',
+    uid: 'mentor-e2e-1',
     displayName: 'Meera Krishnan',
     headline: 'MSME Working Capital & GST Advisory Specialist',
     bio: '14 years advising manufacturing and retail MSMEs across Tamil Nadu and Karnataka.',

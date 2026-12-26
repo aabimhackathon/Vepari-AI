@@ -24,7 +24,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
   }) => {
     test.setTimeout(120_000);
     await seedVerifiedAuthUser(TEST_USERS.owner);
-    await seedVerifiedAuthUser(TEST_USERS.staffSales);
+    await seedVerifiedAuthUser(TEST_USERS.staffSupport);
 
     const tracker = attachRuntimeErrorTracker(page);
     await signInViaUi(page, TEST_USERS.owner.email, TEST_USERS.owner.password);
@@ -53,10 +53,10 @@ test.describe('Critical End-to-End Business Workflows', () => {
     // Switch back to primary for invite flow
     await switchCompanyViaSwitcher(page, TEST_COMPANIES.primary.legalName);
 
-    // 3. Owner creates invite for SALES_STAFF
+    // 3. Owner creates invite for SUPPORT_AGENT
     await page.goto('/app/team');
-    await page.locator('#invite-email').fill(TEST_USERS.staffSales.email);
-    await page.locator('#invite-role').selectOption('SALES_STAFF');
+    await page.locator('#invite-email').fill(TEST_USERS.staffSupport.email);
+    await page.locator('#invite-role').selectOption('SUPPORT_AGENT');
     await page.getByRole('button', { name: 'Create Invite' }).click();
 
     const shareUrlInput = page.getByLabel('Generated invite link');
@@ -68,17 +68,17 @@ test.describe('Critical End-to-End Business Workflows', () => {
 
     // 4. Invited user accepts and sees role-scoped access
     await signOutViaAccountMenu(page);
-    await signInViaUi(page, TEST_USERS.staffSales.email, TEST_USERS.staffSales.password);
+    await signInViaUi(page, TEST_USERS.staffSupport.email, TEST_USERS.staffSupport.password);
     await page.goto(`/app/join?code=${inviteCode}`);
     await expect(page.getByText(TEST_COMPANIES.primary.legalName)).toBeVisible({ timeout: 15_000 });
     await page.getByRole('button', { name: /Accept & Join Company/i }).click();
     await expect(page).toHaveURL(/\/app(?:\/)?$/, { timeout: 15_000 });
 
-    // SALES_STAFF cannot access vault documents not shared with SALES_STAFF role
+    // SUPPORT_AGENT cannot access vault documents not shared with SUPPORT_AGENT role
     await page.goto('/app/paperwork');
     await expect(page.getByText('Primary Only GST CERT')).toHaveCount(0);
 
-    // SALES_STAFF cannot create invites on /app/team
+    // SUPPORT_AGENT cannot create invites on /app/team
     await page.goto('/app/team');
     await expect(page.locator('#invite-email')).toHaveCount(0);
 
@@ -179,6 +179,7 @@ test.describe('Critical End-to-End Business Workflows', () => {
     await page
       .getByPlaceholder('Public summary of what your business offers or seeks')
       .fill('Food-grade corrugated cartons and pouches for MSME brands.');
+    await page.getByLabel(/Visibility/i).selectOption('PUBLIC');
     await page.getByRole('button', { name: 'Save Visibility Profile' }).click();
     await expect(page.getByRole('status')).toBeVisible({ timeout: 15_000 });
 
