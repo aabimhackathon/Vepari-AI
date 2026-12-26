@@ -101,7 +101,11 @@ export async function createCompanyViaOnboarding(
     await page.locator('#onboard-state').fill(company.stateCode);
   }
   await page.locator('form button[type="submit"]').click();
-  await expect(page).toHaveURL(/\/app(?:\/)?$/, { timeout: 20_000 });
+  await expect(page).toHaveURL(/\/app\/explore(?:\/)?$/, { timeout: 20_000 });
+  await expect(page.getByRole('button', { name: 'Switch active company' })).toContainText(
+    company.legalName,
+    { timeout: 12_000 },
+  );
 }
 
 export async function switchCompanyViaSwitcher(

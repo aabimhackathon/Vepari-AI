@@ -379,7 +379,7 @@ export default function NetworkPage() {
             Your business stays <strong>PRIVATE</strong> until you explicitly choose PUBLIC. No accounting numbers or contact phone/email are exposed in public directory cards.
           </p>
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-            <input required value={pName} onChange={(e) => setPName(e.target.value)} placeholder={activeMembership?.legalName ?? 'Business display name'} className="neo-inset-well px-3 py-2 text-sm rounded-[4px]" />
+            <input required={!activeMembership?.legalName} value={pName} onChange={(e) => setPName(e.target.value)} placeholder={activeMembership?.legalName ?? 'Business display name'} className="neo-inset-well px-3 py-2 text-sm rounded-[4px]" />
             <input required value={pSector} onChange={(e) => setPSector(e.target.value)} placeholder="Sector" className="neo-inset-well px-3 py-2 text-sm rounded-[4px]" />
             <input required value={pCity} onChange={(e) => setPCity(e.target.value)} placeholder="City" className="neo-inset-well px-3 py-2 text-sm rounded-[4px]" />
             <input required value={pState} onChange={(e) => setPState(e.target.value)} placeholder="State" className="neo-inset-well px-3 py-2 text-sm rounded-[4px]" />

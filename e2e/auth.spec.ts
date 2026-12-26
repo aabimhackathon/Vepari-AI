@@ -41,8 +41,10 @@ test.describe('Authentication & Verification Flows', () => {
     await page.locator('#register-email').fill('mismatch@vepari-test.invalid');
     await page.locator('#register-password').fill('VepariStrong!2026');
     await page.locator('#register-confirm').fill('DifferentStrong!2026');
+    await page.locator('#register-terms').check();
     await page.locator('form button[type="submit"]').click();
     await expect(page.getByRole('alert')).toBeVisible({ timeout: 10_000 });
+    await expect(page.getByRole('alert')).toContainText(/do not match/i);
   });
 
   test('registers user, forces email verification, completes verification via Auth Emulator oobCode, logs out, logs back in, and sends password reset', async ({
@@ -58,6 +60,7 @@ test.describe('Authentication & Verification Flows', () => {
     await page.locator('#register-email').fill(email);
     await page.locator('#register-password').fill(password);
     await page.locator('#register-confirm').fill(password);
+    await page.locator('#register-terms').check();
     await page.locator('form button[type="submit"]').click();
 
     // 2. Must land on /auth/verify-email and be blocked from /app while unverified

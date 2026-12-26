@@ -236,7 +236,7 @@ export default function SignInPage() {
             placeholder="you@example.com"
           />
           {fieldErrors.email && (
-            <p id="signin-email-error" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+            <p id="signin-email-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
               {fieldErrors.email}
             </p>
           )}
@@ -279,7 +279,7 @@ export default function SignInPage() {
             </button>
           </div>
           {fieldErrors.password && (
-            <p id="signin-password-error" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+            <p id="signin-password-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
               {fieldErrors.password}
             </p>
           )}

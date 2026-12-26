@@ -208,11 +208,14 @@ export default function RegisterPage() {
               if (fieldErrors.fullName) setFieldErrors((p) => ({ ...p, fullName: undefined }));
             }}
             aria-invalid={Boolean(fieldErrors.fullName)}
+            aria-describedby={fieldErrors.fullName ? 'register-name-error' : undefined}
             className="neo-inset-well w-full px-3.5 py-2.5 text-sm text-[#3B2F2A] dark:text-[#F2E8D6] placeholder:text-[#3B2F2A]/45 dark:placeholder:text-[#F2E8D6]/45 focus:outline-none focus:ring-2 focus:ring-[#C8A96B]"
             placeholder="Your full name"
           />
           {fieldErrors.fullName && (
-            <p className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">{fieldErrors.fullName}</p>
+            <p id="register-name-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+              {fieldErrors.fullName}
+            </p>
           )}
         </div>
 
@@ -230,11 +233,14 @@ export default function RegisterPage() {
               if (fieldErrors.email) setFieldErrors((p) => ({ ...p, email: undefined }));
             }}
             aria-invalid={Boolean(fieldErrors.email)}
+            aria-describedby={fieldErrors.email ? 'register-email-error' : undefined}
             className="neo-inset-well w-full px-3.5 py-2.5 text-sm text-[#3B2F2A] dark:text-[#F2E8D6] placeholder:text-[#3B2F2A]/45 dark:placeholder:text-[#F2E8D6]/45 focus:outline-none focus:ring-2 focus:ring-[#C8A96B]"
             placeholder="you@example.com"
           />
           {fieldErrors.email && (
-            <p className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">{fieldErrors.email}</p>
+            <p id="register-email-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+              {fieldErrors.email}
+            </p>
           )}
         </div>
 
@@ -253,6 +259,7 @@ export default function RegisterPage() {
                 if (fieldErrors.password) setFieldErrors((p) => ({ ...p, password: undefined }));
               }}
               aria-invalid={Boolean(fieldErrors.password)}
+              aria-describedby={fieldErrors.password ? 'register-password-error' : undefined}
               className="neo-inset-well w-full px-3.5 py-2.5 pr-11 text-sm text-[#3B2F2A] dark:text-[#F2E8D6] placeholder:text-[#3B2F2A]/45 dark:placeholder:text-[#F2E8D6]/45 focus:outline-none focus:ring-2 focus:ring-[#C8A96B]"
               placeholder="At least 8 characters"
             />
@@ -329,7 +336,9 @@ export default function RegisterPage() {
             </div>
           )}
           {fieldErrors.password && (
-            <p className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">{fieldErrors.password}</p>
+            <p id="register-password-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+              {fieldErrors.password}
+            </p>
           )}
         </div>
 
@@ -350,6 +359,7 @@ export default function RegisterPage() {
                 }
               }}
               aria-invalid={Boolean(fieldErrors.confirmPassword)}
+              aria-describedby={fieldErrors.confirmPassword ? 'register-confirm-error' : undefined}
               className="neo-inset-well w-full px-3.5 py-2.5 pr-11 text-sm text-[#3B2F2A] dark:text-[#F2E8D6] placeholder:text-[#3B2F2A]/45 dark:placeholder:text-[#F2E8D6]/45 focus:outline-none focus:ring-2 focus:ring-[#C8A96B]"
               placeholder="Re-enter your password"
             />
@@ -363,17 +373,23 @@ export default function RegisterPage() {
             </button>
           </div>
           {fieldErrors.confirmPassword && (
-            <p className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+            <p id="register-confirm-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
               {fieldErrors.confirmPassword}
             </p>
           )}
         </div>
 
         <div className="space-y-1">
-          <label className="flex items-start gap-2.5 text-xs leading-relaxed text-[#3B2F2A]/80 dark:text-[#F2E8D6]/80 cursor-pointer select-none">
+          <label
+            htmlFor="register-terms"
+            className="flex items-start gap-2.5 text-xs leading-relaxed text-[#3B2F2A]/80 dark:text-[#F2E8D6]/80 cursor-pointer select-none"
+          >
             <input
+              id="register-terms"
               type="checkbox"
               checked={acceptedTerms}
+              aria-invalid={Boolean(fieldErrors.acceptedTerms)}
+              aria-describedby={fieldErrors.acceptedTerms ? 'register-terms-error' : undefined}
               onChange={(e) => {
                 setAcceptedTerms(e.target.checked);
                 if (fieldErrors.acceptedTerms) {
@@ -401,7 +417,9 @@ export default function RegisterPage() {
             </span>
           </label>
           {fieldErrors.acceptedTerms && (
-            <p className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">{fieldErrors.acceptedTerms}</p>
+            <p id="register-terms-error" role="alert" className="text-xs text-[#9E4C3C] dark:text-[#E28A79]">
+              {fieldErrors.acceptedTerms}
+            </p>
           )}
         </div>
 
