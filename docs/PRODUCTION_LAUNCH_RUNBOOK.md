@@ -114,19 +114,26 @@ This runbook captures the exact code configuration, external console setup, back
   1. Replace `https://YOUR-VERIFIED-DOMAIN.example` in `/public/robots.txt` and `/public/sitemap.xml` with the verified production domain.
   2. In *Firebase Console → Hosting → Add custom domain*, configure the provided `A` and `TXT` DNS records and wait for automatic TLS/HTTPS provisioning.
   3. Add the domain to *Authentication → Authorized domains* and reCAPTCHA App Check allowlist.
-- **Deployment commands (run only when authorized)**:
+- **Deployment & verification commands (run only when authorized with an authenticated Firebase session)**:
+  - `firebase.json` explicitly sets `"database": "ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0"` (remote DB location `asia-south1`; `location` is intentionally omitted from `firebase.json` because it is only used when creating a new DB). Never use `--force` on index deployments.
   ```bash
   corepack pnpm run lint:rules
   corepack pnpm test
   NODE_ENV=production corepack pnpm run build
-  firebase deploy --only firestore:rules,firestore:indexes --project gen-lang-client-0356651259
+  # Read-only check of existing remote indexes (requires auth + datastore.indexes.list):
+  firebase firestore:indexes --database ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0 --project gen-lang-client-0356651259 --pretty
+  # Deploy indexes only to the named database (omitting --force preserves any unrepresented live indexes):
+  firebase deploy --only firestore:ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0:indexes --project gen-lang-client-0356651259 --non-interactive
+  # Deploy rules only to the named database when rule changes are approved:
+  firebase deploy --only firestore:ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0:rules --project gen-lang-client-0356651259
+  # Hosting staging & production (if deploying via Firebase Hosting):
   firebase hosting:channel:deploy staging --project gen-lang-client-0356651259
   # After staging smoke test & CSP check:
   firebase deploy --only hosting --project gen-lang-client-0356651259
   ```
 - **Rollback strategy**:
   - **Hosting**: *Firebase Console → Hosting → Release history → Roll back* (or `firebase hosting:rollback`), restoring the prior release instantaneously with zero rebuild.
-  - **Firestore rules**: Keep the previous `firestore.rules` git tag handy and redeploy via `git checkout <prev-tag> -- firestore.rules && firebase deploy --only firestore:rules` (never delete/wipe data).
+  - **Firestore rules**: Keep the previous `firestore.rules` git tag handy and redeploy via `git checkout <prev-tag> -- firestore.rules && firebase deploy --only firestore:ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0:rules --project gen-lang-client-0356651259` (never delete/wipe data).
 
 ---
 

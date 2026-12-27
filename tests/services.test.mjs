@@ -1315,3 +1315,168 @@ test('Stage 21: App Check/Performance/Messaging fail safely, CSP remains report-
   const rulesSrc = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
   assert.ok(!/allow\s+[^;]*:\s*if\s+true\s*;/.test(rulesSrc), 'Firestore rules must not contain open allow-if-true statements');
 });
+
+test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, report-only CSP, and firebase-blueprint.json matches firestore.rules paths', () => {
+  const vercelJson = JSON.parse(fs.readFileSync(new URL('../vercel.json', import.meta.url), 'utf8'));
+  assert.equal(vercelJson.framework, 'vite');
+  assert.equal(vercelJson.installCommand, 'corepack pnpm install --frozen-lockfile');
+  assert.equal(vercelJson.buildCommand, 'corepack pnpm run build');
+  assert.equal(vercelJson.outputDirectory, 'apps/web/dist');
+
+  // SPA rewrite must route app routes to /index.html while excluding static asset prefixes/files
+  assert.equal(vercelJson.rewrites.length, 1);
+  const spaRule = vercelJson.rewrites[0];
+  assert.equal(spaRule.destination, '/index.html');
+  const rewriteRegex = new RegExp(`^${spaRule.source}$`);
+  for (const shouldRewrite of ['/', '/auth/sign-in', '/app/accounting', '/admin', '/updates/launch-note', '/404']) {
+    assert.equal(rewriteRegex.test(shouldRewrite), true, `SPA rewrite must match ${shouldRewrite}`);
+  }
+  for (const shouldBypass of [
+    '/assets/index-123.js',
+    '/assets/missing.js',
+    '/assets/aistudio/Brand_15eb83ea.png',
+    '/robots.txt',
+    '/sitemap.xml',
+    '/site.webmanifest',
+    '/llms.txt',
+    '/favicon.ico',
+  ]) {
+    assert.equal(rewriteRegex.test(shouldBypass), false, `SPA rewrite must bypass ${shouldBypass}`);
+  }
+
+  // Security headers and report-only CSP parity with firebase.json
+  const firebaseJson = JSON.parse(fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const fbCatchAll = firebaseJson.hosting.headers.find((h) => h.source === '**');
+  const vcCatchAll = vercelJson.headers.find((h) => h.source === '/(.*)');
+  assert.ok(vcCatchAll, 'vercel.json must define /(.*) security headers');
+  const fbMap = new Map(fbCatchAll.headers.map((h) => [h.key, h.value]));
+  const vcMap = new Map(vcCatchAll.headers.map((h) => [h.key, h.value]));
+  for (const key of [
+    'Strict-Transport-Security',
+    'X-Content-Type-Options',
+    'Referrer-Policy',
+    'Permissions-Policy',
+    'Content-Security-Policy-Report-Only',
+  ]) {
+    assert.equal(vcMap.get(key), fbMap.get(key), `Header ${key} must match firebase.json verbatim`);
+  }
+  assert.equal(vcMap.has('Content-Security-Policy'), false, 'CSP must remain Report-Only');
+
+  // Verify cache headers exist for immutable assets, index.html, root, and public metadata
+  const vcHeaderSources = new Map(vercelJson.headers.map((h) => [h.source, h.headers]));
+  assert.ok(vcHeaderSources.get('/assets/(.*)\\.(js|css)')?.some((h) => h.key === 'Cache-Control' && h.value.includes('immutable')));
+  assert.ok(vcHeaderSources.get('/index.html')?.some((h) => h.key === 'Cache-Control' && h.value === 'no-cache'));
+  assert.ok(vcHeaderSources.get('/')?.some((h) => h.key === 'Cache-Control' && h.value === 'no-cache'));
+  assert.ok(vcHeaderSources.get('/(site\\.webmanifest|robots\\.txt|sitemap\\.xml|llms\\.txt)')?.some((h) => h.key === 'Cache-Control' && h.value.includes('max-age=3600')));
+
+  // Verify firebase-blueprint.json documents all 34 concrete rule collection paths and valid $refs
+  const blueprint = JSON.parse(fs.readFileSync(new URL('../firebase-blueprint.json', import.meta.url), 'utf8'));
+  const bpPaths = new Set(Object.keys(blueprint.firestore));
+  assert.equal(bpPaths.size, 35, 'Expected 35 synchronized Firestore collection paths in firebase-blueprint.json');
+  for (const [colPath, def] of Object.entries(blueprint.firestore)) {
+    const refName = def.schema.$ref.replace('#/entities/', '');
+    assert.ok(blueprint.entities[refName], `Missing entity ${refName} referenced by ${colPath}`);
+  }
+  const rulesSrc = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  for (const requiredPath of [
+    '/test/{docId}',
+    '/users/{userId}/memberships/{businessId}',
+    '/businessInvites/{tokenHash}',
+    '/businesses/{businessId}/fundingApplications/{appId}',
+    '/businesses/{businessId}/lifecyclePlans/{docId}',
+    '/publicFundingOpportunities/{oppId}',
+    '/publicDirectoryProfiles/{profileId}',
+    '/networkListings/{listingId}',
+    '/networkEnquiries/{enquiryId}',
+    '/networkConnections/{connectionId}',
+    '/publicMentors/{mentorId}',
+    '/mentorshipBookings/{bookingId}',
+  ]) {
+    assert.ok(bpPaths.has(requiredPath), `firebase-blueprint.json missing ${requiredPath}`);
+  }
+  assert.equal(blueprint.entities.BusinessDocumentRef.properties.category.enum.includes('LICENCE'), true);
+  assert.equal(blueprint.entities.BusinessDocumentRef.properties.category.enum.includes('IDENTITY'), true);
+  assert.ok(rulesSrc.includes('match /mentorshipBookings/{bookingId}'));
+});
+
+test('Stage 22D: firebase.json and docs enforce named Firestore database targeting with no (default) fallback or --force deploy', () => {
+  const EXPECTED_PROJECT_ID = 'gen-lang-client-0356651259';
+  const EXPECTED_DB_ID = 'ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0';
+
+  const appletConfig = JSON.parse(fs.readFileSync(new URL('../firebase-applet-config.json', import.meta.url), 'utf8'));
+  assert.equal(appletConfig.projectId, EXPECTED_PROJECT_ID);
+  assert.equal(appletConfig.firestoreDatabaseId, EXPECTED_DB_ID);
+
+  const firebaseJson = JSON.parse(fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+  assert.ok(firebaseJson.firestore && !Array.isArray(firebaseJson.firestore), 'Expected single-object firestore config');
+  assert.equal(firebaseJson.firestore.database, EXPECTED_DB_ID, 'firebase.json must explicitly target named Firestore database');
+  assert.notEqual(firebaseJson.firestore.database, '(default)', 'firebase.json must never target (default)');
+  assert.equal(firebaseJson.firestore.rules, 'firestore.rules');
+  assert.equal(firebaseJson.firestore.indexes, 'firestore.indexes.json');
+  assert.equal(
+    'location' in firebaseJson.firestore,
+    false,
+    'location must be omitted for already-provisioned named DB (used only on DB creation)',
+  );
+
+  // Verify referenced files exist and index count remains 20
+  assert.ok(fs.existsSync(new URL(`../${firebaseJson.firestore.rules}`, import.meta.url)));
+  const indexesJson = JSON.parse(
+    fs.readFileSync(new URL(`../${firebaseJson.firestore.indexes}`, import.meta.url), 'utf8'),
+  );
+  assert.equal(indexesJson.indexes.length, 20);
+  assert.equal(indexesJson.fieldOverrides.length, 0);
+
+  // Inspect package.json, workflows, and Firebase operational docs for unsafe deploy commands
+  const filesToAudit = [
+    '../package.json',
+    '../docs/FIREBASE_ARCHITECTURE.md',
+    '../docs/FIREBASE_SETUP_GUIDE.md',
+    '../docs/PRODUCTION_LAUNCH_RUNBOOK.md',
+    '../.github/workflows/ci-web.yml',
+    '../.github/workflows/ci-security.yml',
+    '../.github/workflows/ci-firebase.yml',
+  ];
+
+  const deployCmdRegex = /firebase\s+deploy[^\n`"'\\]*/g;
+  for (const rel of filesToAudit) {
+    const content = fs.readFileSync(new URL(rel, import.meta.url), 'utf8');
+    const matches = content.match(deployCmdRegex) ?? [];
+    for (const cmd of matches) {
+      assert.equal(
+        /\s--force(?:\s|$)/.test(cmd),
+        false,
+        `${rel} must not use destructive --force in deploy command: ${cmd}`,
+      );
+      if (cmd.includes('firestore')) {
+        assert.ok(
+          cmd.includes(`firestore:${EXPECTED_DB_ID}:`),
+          `${rel} firestore deploy command must explicitly target firestore:${EXPECTED_DB_ID}:* — got: ${cmd}`,
+        );
+        assert.equal(
+          cmd.includes('(default)'),
+          false,
+          `${rel} must not target (default) database: ${cmd}`,
+        );
+        assert.ok(
+          cmd.includes(`--project ${EXPECTED_PROJECT_ID}`),
+          `${rel} firestore deploy command must explicitly pass --project ${EXPECTED_PROJECT_ID} — got: ${cmd}`,
+        );
+      }
+    }
+  }
+
+  // Ensure stale 12-index references are removed from updated docs
+  for (const docRel of [
+    '../docs/FIREBASE_ARCHITECTURE.md',
+    '../docs/FIREBASE_SETUP_GUIDE.md',
+    '../docs/PRODUCTION_LAUNCH_RUNBOOK.md',
+  ]) {
+    const docText = fs.readFileSync(new URL(docRel, import.meta.url), 'utf8');
+    assert.equal(
+      /12\s+(?:`COLLECTION`-scoped\s+)?composite\s+indexes/i.test(docText),
+      false,
+      `${docRel} must not contain stale 12 composite indexes reference`,
+    );
+  }
+});

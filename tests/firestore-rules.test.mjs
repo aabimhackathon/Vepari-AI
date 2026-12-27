@@ -15,13 +15,16 @@ test('firestore.rules enforces global default-deny catch-all', () => {
 
 test('every blueprint collection path has a matching security rule block', () => {
   const blueprintPaths = Object.keys(blueprint.firestore);
-  assert.equal(blueprintPaths.length, 23);
+  assert.equal(blueprintPaths.length, 35);
 
   const expectedSegments = [
+    'match /test/{docId}',
     'match /users/{userId}',
     'match /preferences/{prefId}',
     'match /devices/{deviceId}',
+    'match /memberships/{businessId}',
     'match /admins/{adminId}',
+    'match /businessInvites/{tokenHash}',
     'match /businesses/{businessId}',
     'match /members/{memberId}',
     'match /profile/{docId}',
@@ -34,6 +37,8 @@ test('every blueprint collection path has a matching security rule block', () =>
     'match /expenses/{expenseId}',
     'match /creditRecords/{recordId}',
     'match /documents/{documentId}',
+    'match /fundingApplications/{appId}',
+    'match /lifecyclePlans/{docId}',
     'match /notifications/{notificationId}',
     'match /activityLogs/{activityId}',
     'match /settings/{settingId}',
@@ -41,6 +46,13 @@ test('every blueprint collection path has a matching security rule block', () =>
     'match /publicResources/{resourceId}',
     'match /publicEnquiries/{enquiryId}',
     'match /systemConfiguration/{documentId}',
+    'match /publicFundingOpportunities/{oppId}',
+    'match /publicDirectoryProfiles/{profileId}',
+    'match /networkListings/{listingId}',
+    'match /networkEnquiries/{enquiryId}',
+    'match /networkConnections/{connectionId}',
+    'match /publicMentors/{mentorId}',
+    'match /mentorshipBookings/{bookingId}',
   ];
 
   for (const segment of expectedSegments) {

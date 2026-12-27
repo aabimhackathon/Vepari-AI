@@ -36,9 +36,14 @@
 3. Set `VITE_FIREBASE_ENABLE_APP_CHECK=true`.
 4. Leave enforcement in monitor mode until verified, then enforce.
 
-### F. Deploy Firestore Composite Indexes (Pending Owner Review)
-- `/firestore.indexes.json` defines 12 `COLLECTION`-scoped composite indexes covering `publicAnnouncements`, `publicResources`, `publicEnquiries`, `transactions`, `ledgerEntries`, and `creditRecords`.
-- Review and deploy them manually after Phase 5 approval: `firebase deploy --only firestore:indexes --project gen-lang-client-0356651259`.
+### F. Deploy Firestore Composite Indexes (Pending Authenticated Deployment)
+- `/firestore.indexes.json` defines **20** `COLLECTION`-scoped composite indexes (`0` `fieldOverrides`) covering `publicAnnouncements`, `publicResources`, `publicEnquiries`, `transactions`, `ledgerEntries`, `creditRecords`, `invoices`, `expenses`, `documents`, `publicFundingOpportunities`, `networkListings`, and `mentorshipBookings`.
+- `/firebase.json` explicitly sets `"database": "ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0"` so Firebase CLI commands cannot default to `(default)`. Database location (`asia-south1`) is a property of the already-provisioned remote database and is intentionally omitted from `firebase.json`.
+- **Prerequisite:** Authenticated Firebase CLI access (`firebase login` or least-privilege service account credentials) on project `gen-lang-client-0356651259` is required before running live listing or deployment commands.
+- Inspect live indexes read-only first:
+  `firebase firestore:indexes --database ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0 --project gen-lang-client-0356651259 --pretty`
+- When explicitly authorized, deploy indexes **only** to the named database without `--force` (so unrepresented live indexes are never deleted):
+  `firebase deploy --only firestore:ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0:indexes --project gen-lang-client-0356651259 --non-interactive`
 
 ### G. Production Environment & Security Headers
 - Set `VITE_FIREBASE_ENV="production"` for production builds. Even when unset, Vite production builds resolve fail-safely to `production`, rejecting `demo-*` project IDs, placeholder/missing config fields, and `VITE_FIREBASE_USE_EMULATORS="true"`.

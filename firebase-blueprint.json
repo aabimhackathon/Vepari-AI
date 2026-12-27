@@ -415,8 +415,19 @@
       "properties": {
         "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
         "title": { "type": "string", "minLength": 2, "maxLength": 160 },
-        "category": { "type": "string", "enum": ["COMPLIANCE", "INVOICE", "AGREEMENT", "OTHER"] },
-        "createdAt": { "type": "string", "format": "date-time" }
+        "category": { "type": "string", "enum": ["COMPLIANCE", "INVOICE", "AGREEMENT", "LICENCE", "IDENTITY", "OTHER"] },
+        "docNumber": { "type": "string", "maxLength": 80 },
+        "issuer": { "type": "string", "maxLength": 120 },
+        "issueDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "expiryDate": { "type": "string", "minLength": 10, "maxLength": 10, "pattern": "^\\d{4}-\\d{2}-\\d{2}$" },
+        "status": { "type": "string", "enum": ["VALID", "EXPIRING_SOON", "EXPIRED", "ARCHIVED"] },
+        "version": { "type": "integer" },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "checklistKey": { "type": "string", "maxLength": 80 },
+        "sharedWithRoles": { "type": "array" },
+        "storagePath": { "type": "string", "maxLength": 256 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["businessId", "title", "category", "createdAt"]
     },
@@ -580,13 +591,323 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["key", "publicUpdatesFeedEnabled", "enquiriesIntakeEnabled", "updatedAt"]
+    },
+    "ConnectionProbe": {
+      "title": "ConnectionProbe",
+      "description": "Read-only startup connectivity probe document at /test/connection.",
+      "type": "object",
+      "properties": {
+        "status": { "type": "string", "maxLength": 64 }
+      }
+    },
+    "UserMembershipSummary": {
+      "title": "UserMembershipSummary",
+      "description": "Owner-readable index of a user's business memberships synced atomically with businesses/{businessId}/members/{uid}.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "legalName": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "entityType": { "type": "string" },
+        "lifecycleStage": { "type": "string", "enum": ["EXPLORING", "ESTABLISHING", "OPERATING", "PAUSED_CLOSED"] },
+        "role": {
+          "type": "string",
+          "enum": [
+            "OWNER",
+            "CO_FOUNDER",
+            "FINANCE_MGR",
+            "ACCOUNTANT_CA",
+            "INVENTORY_OPS",
+            "SALES_STAFF",
+            "MENTOR",
+            "INVESTOR",
+            "SUPPORT_AGENT"
+          ]
+        },
+        "status": { "type": "string", "enum": ["ACTIVE", "REVOKED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "businessId", "legalName", "entityType", "lifecycleStage", "role", "status", "updatedAt"]
+    },
+    "BusinessInvite": {
+      "title": "BusinessInvite",
+      "description": "UID-free SHA-256 token-hashed team invitation bound to the invitee's verified email address.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessLegalName": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "entityType": { "type": "string" },
+        "lifecycleStage": { "type": "string", "enum": ["EXPLORING", "ESTABLISHING", "OPERATING", "PAUSED_CLOSED"] },
+        "invitedEmailLower": { "type": "string", "minLength": 5, "maxLength": 180, "pattern": "^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$" },
+        "role": {
+          "type": "string",
+          "enum": [
+            "CO_FOUNDER",
+            "FINANCE_MGR",
+            "ACCOUNTANT_CA",
+            "INVENTORY_OPS",
+            "SALES_STAFF",
+            "MENTOR",
+            "INVESTOR",
+            "SUPPORT_AGENT"
+          ]
+        },
+        "status": { "type": "string", "enum": ["PENDING", "ACCEPTED", "REVOKED"] },
+        "createdBy": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "acceptedByUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "expiresAtIso": { "type": "string" },
+        "expiresAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "businessId",
+        "businessLegalName",
+        "entityType",
+        "lifecycleStage",
+        "invitedEmailLower",
+        "role",
+        "status",
+        "createdBy",
+        "expiresAtIso",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "FundingApplication": {
+      "title": "FundingApplication",
+      "description": "Business capital application tracking metadata in integer paise.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "opportunityId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "provider": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["GOVT_SCHEME", "BANK_LOAN", "NBFC_CREDIT", "GRANT", "EQUITY"] },
+        "requestedAmountPaise": { "type": "integer" },
+        "stage": { "type": "string", "enum": ["DRAFT", "READY_TO_SUBMIT", "SUBMITTED", "UNDER_REVIEW", "APPROVED", "REJECTED"] },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "title", "provider", "type", "requestedAmountPaise", "stage", "updatedAt"]
+    },
+    "LifecyclePlan": {
+      "title": "LifecyclePlan",
+      "description": "Business lifecycle plan document keyed by explore, establish, or grow.",
+      "type": "object",
+      "properties": {
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["businessId", "updatedAt"]
+    },
+    "PublicFundingOpportunity": {
+      "title": "PublicFundingOpportunity",
+      "description": "Admin-curated capital opportunity visible publicly when PUBLISHED.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "provider": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "type": { "type": "string", "enum": ["GOVT_SCHEME", "BANK_LOAN", "NBFC_CREDIT", "GRANT", "EQUITY"] },
+        "status": { "type": "string", "enum": ["DRAFT", "PUBLISHED", "ARCHIVED"] },
+        "summary": { "type": "string", "minLength": 5, "maxLength": 1500 },
+        "minAmountPaise": { "type": "integer" },
+        "maxAmountPaise": { "type": "integer" },
+        "eligibleEntities": { "type": "array" },
+        "requiresUdyam": { "type": "boolean" },
+        "requiresPositiveProfit": { "type": "boolean" },
+        "officialUrl": { "type": "string", "minLength": 8, "maxLength": 500, "pattern": "^https://.+" },
+        "indicativeRateText": { "type": "string", "maxLength": 120 },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "id",
+        "title",
+        "provider",
+        "type",
+        "status",
+        "summary",
+        "minAmountPaise",
+        "maxAmountPaise",
+        "eligibleEntities",
+        "requiresUdyam",
+        "requiresPositiveProfit",
+        "updatedAt"
+      ]
+    },
+    "PublicDirectoryProfile": {
+      "title": "PublicDirectoryProfile",
+      "description": "Opt-in public business directory profile.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "sector": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "state": { "type": "string", "maxLength": 80 },
+        "summary": { "type": "string", "maxLength": 600 },
+        "skillsOrOfferings": { "type": "array" },
+        "visibility": { "type": "string", "enum": ["PRIVATE", "PUBLIC"] },
+        "verificationStatus": { "type": "string", "enum": ["UNVERIFIED", "VERIFIED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "businessName",
+        "sector",
+        "city",
+        "state",
+        "summary",
+        "skillsOrOfferings",
+        "visibility",
+        "verificationStatus",
+        "updatedAt"
+      ]
+    },
+    "NetworkListing": {
+      "title": "NetworkListing",
+      "description": "Verified-user B2B collaboration listing for the Growth Network.",
+      "type": "object",
+      "properties": {
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "businessName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "kind": { "type": "string", "enum": ["CO_FOUNDER", "SUPPLIER", "BUYER", "PARTNER", "DISTRIBUTOR"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 160 },
+        "sector": { "type": "string", "maxLength": 80 },
+        "city": { "type": "string", "maxLength": 80 },
+        "details": { "type": "string", "maxLength": 1000 },
+        "tags": { "type": "array" },
+        "status": { "type": "string", "enum": ["ACTIVE", "PAUSED"] },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "ownerUid",
+        "businessName",
+        "kind",
+        "title",
+        "sector",
+        "city",
+        "details",
+        "tags",
+        "status",
+        "updatedAt"
+      ]
+    },
+    "NetworkEnquiry": {
+      "title": "NetworkEnquiry",
+      "description": "Participant-scoped B2B enquiry between verified users.",
+      "type": "object",
+      "properties": {
+        "senderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "recipientUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "recipientName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subject": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "message": { "type": "string", "minLength": 5, "maxLength": 1200 },
+        "listingId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "status": { "type": "string", "enum": ["OPEN", "ACCEPTED", "DECLINED", "ARCHIVED"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "senderUid",
+        "senderName",
+        "recipientUid",
+        "recipientName",
+        "subject",
+        "message",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "NetworkConnection": {
+      "title": "NetworkConnection",
+      "description": "Accepted B2B connection linked atomically to an accepted NetworkEnquiry.",
+      "type": "object",
+      "properties": {
+        "enquiryId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "participantUids": { "type": "array" },
+        "participantNames": { "type": "array" },
+        "context": { "type": "string", "maxLength": 200 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["enquiryId", "participantUids", "participantNames", "context", "createdAt", "updatedAt"]
+    },
+    "PublicMentor": {
+      "title": "PublicMentor",
+      "description": "Admin-reviewed mentor directory profile visible publicly when APPROVED.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "minLength": 2, "maxLength": 120 },
+        "headline": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "expertise": { "type": "array" },
+        "languages": { "type": "array" },
+        "city": { "type": "string", "maxLength": 80 },
+        "experienceYears": { "type": "integer" },
+        "bio": { "type": "string", "maxLength": 1200 },
+        "status": { "type": "string", "enum": ["PENDING_REVIEW", "APPROVED", "SUSPENDED"] },
+        "verified": { "type": "boolean" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "uid",
+        "displayName",
+        "headline",
+        "expertise",
+        "languages",
+        "city",
+        "experienceYears",
+        "bio",
+        "status",
+        "verified",
+        "updatedAt"
+      ]
+    },
+    "MentorshipBooking": {
+      "title": "MentorshipBooking",
+      "description": "Role-gated mentorship booking enforcing REQUESTED -> CONFIRMED -> COMPLETED (mentor-only) and immutable CANCELLED state.",
+      "type": "object",
+      "properties": {
+        "founderUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "founderName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "mentorUid": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "mentorName": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "businessId": { "type": "string", "minLength": 1, "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "topic": { "type": "string", "minLength": 2, "maxLength": 200 },
+        "scheduledStartIso": { "type": "string", "minLength": 10, "maxLength": 40 },
+        "durationMinutes": { "type": "integer" },
+        "status": { "type": "string", "enum": ["REQUESTED", "CONFIRMED", "COMPLETED", "CANCELLED"] },
+        "sessionNotes": { "type": "string", "maxLength": 2000 },
+        "actionItems": { "type": "array" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": [
+        "founderUid",
+        "founderName",
+        "mentorUid",
+        "mentorName",
+        "topic",
+        "scheduledStartIso",
+        "durationMinutes",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
-    "/users/{uid}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Owner-only Firebase Auth user profile." },
-    "/users/{uid}/preferences/{prefId}": { "schema": { "$ref": "#/entities/UserPreferences" }, "description": "Owner-only notification and locale preferences." },
-    "/users/{uid}/devices/{deviceId}": { "schema": { "$ref": "#/entities/UserDevice" }, "description": "Owner-only registered FCM device token hashes." },
+    "/test/{docId}": { "schema": { "$ref": "#/entities/ConnectionProbe" }, "description": "Read-only startup Firestore connectivity probe (/test/connection)." },
+    "/users/{userId}": { "schema": { "$ref": "#/entities/UserProfile" }, "description": "Owner-only Firebase Auth user profile." },
+    "/users/{userId}/preferences/{prefId}": { "schema": { "$ref": "#/entities/UserPreferences" }, "description": "Owner-only notification and locale preferences." },
+    "/users/{userId}/devices/{deviceId}": { "schema": { "$ref": "#/entities/UserDevice" }, "description": "Owner-only registered FCM device token hashes." },
+    "/users/{userId}/memberships/{businessId}": { "schema": { "$ref": "#/entities/UserMembershipSummary" }, "description": "Owner-readable index of active and revoked business memberships." },
     "/admins/{adminId}": { "schema": { "$ref": "#/entities/AdminMarker" }, "description": "Console-provisioned admin role markers." },
+    "/businessInvites/{tokenHash}": { "schema": { "$ref": "#/entities/BusinessInvite" }, "description": "UID-free SHA-256 token-hashed business team invitations." },
     "/businesses/{businessId}": { "schema": { "$ref": "#/entities/Business" }, "description": "Tenant business root document." },
     "/businesses/{businessId}/members/{memberId}": { "schema": { "$ref": "#/entities/BusinessMember" }, "description": "Tenant role memberships." },
     "/businesses/{businessId}/profile/{docId}": { "schema": { "$ref": "#/entities/BusinessMemoryProfile" }, "description": "Business Memory statutory profile." },
@@ -599,12 +920,21 @@
     "/businesses/{businessId}/expenses/{expenseId}": { "schema": { "$ref": "#/entities/BusinessFinancialDoc" }, "description": "Expense document metadata." },
     "/businesses/{businessId}/creditRecords/{recordId}": { "schema": { "$ref": "#/entities/CreditRecord" }, "description": "Credit intelligence receivables & payables." },
     "/businesses/{businessId}/documents/{documentId}": { "schema": { "$ref": "#/entities/BusinessDocumentRef" }, "description": "Non-binary business document index." },
+    "/businesses/{businessId}/fundingApplications/{appId}": { "schema": { "$ref": "#/entities/FundingApplication" }, "description": "Business capital funding application trackers." },
+    "/businesses/{businessId}/lifecyclePlans/{docId}": { "schema": { "$ref": "#/entities/LifecyclePlan" }, "description": "Lifecycle plans keyed by explore, establish, or grow." },
     "/businesses/{businessId}/notifications/{notificationId}": { "schema": { "$ref": "#/entities/BusinessNotification" }, "description": "In-app business notification records." },
     "/businesses/{businessId}/activityLogs/{activityId}": { "schema": { "$ref": "#/entities/ActivityLog" }, "description": "Append-only business audit log." },
     "/businesses/{businessId}/settings/{settingId}": { "schema": { "$ref": "#/entities/BusinessSetting" }, "description": "Fiscal period boundary settings." },
     "/publicAnnouncements/{announcementId}": { "schema": { "$ref": "#/entities/PublicAnnouncement" }, "description": "CMS News & Updates articles." },
     "/publicResources/{resourceId}": { "schema": { "$ref": "#/entities/PublicResource" }, "description": "Published resource guides and compliance metadata." },
     "/publicEnquiries/{enquiryId}": { "schema": { "$ref": "#/entities/PublicEnquiry" }, "description": "Public enquiry submissions (admin read/triage only)." },
-    "/systemConfiguration/{documentId}": { "schema": { "$ref": "#/entities/SystemConfiguration" }, "description": "Non-secret global feature switches." }
+    "/systemConfiguration/{documentId}": { "schema": { "$ref": "#/entities/SystemConfiguration" }, "description": "Non-secret global feature switches." },
+    "/publicFundingOpportunities/{oppId}": { "schema": { "$ref": "#/entities/PublicFundingOpportunity" }, "description": "Admin-curated funding opportunities directory." },
+    "/publicDirectoryProfiles/{profileId}": { "schema": { "$ref": "#/entities/PublicDirectoryProfile" }, "description": "Opt-in public business directory profiles." },
+    "/networkListings/{listingId}": { "schema": { "$ref": "#/entities/NetworkListing" }, "description": "Verified-user B2B collaboration listings." },
+    "/networkEnquiries/{enquiryId}": { "schema": { "$ref": "#/entities/NetworkEnquiry" }, "description": "Participant-scoped B2B network enquiries." },
+    "/networkConnections/{connectionId}": { "schema": { "$ref": "#/entities/NetworkConnection" }, "description": "Accepted B2B network connections." },
+    "/publicMentors/{mentorId}": { "schema": { "$ref": "#/entities/PublicMentor" }, "description": "Admin-reviewed mentor directory." },
+    "/mentorshipBookings/{bookingId}": { "schema": { "$ref": "#/entities/MentorshipBooking" }, "description": "Mentorship booking sessions with strict role-based status transitions." }
   }
 }

@@ -46,8 +46,8 @@ VEPARI AI operates **exclusively on the Firebase Spark (no-cost) plan** without 
 
 | Status | Services |
 |--------|----------|
-| **Implemented & Deployed** | Firebase Auth client, Cloud Firestore client (named DB), all 23 Firestore blueprint collections, hardened `firestore.rules` linted & deployed, all domain services, `ContactPage` & `UpdatesPage` Firestore cutover |
-| **Defined in Repository — Pending Deployment** | `firestore.indexes.json` (12 composite indexes), `firebase.json` Hosting security headers & Report-Only CSP |
+| **Implemented & Deployed** | Firebase Auth client, Cloud Firestore client (named DB), all 35 Firestore blueprint collections, hardened `firestore.rules` linted & configured, all domain services, `ContactPage` & `UpdatesPage` Firestore cutover |
+| **Defined in Repository — Pending Authenticated Deployment** | `firestore.indexes.json` (20 composite indexes), `firebase.json` named DB safeguard (`ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0`, location `asia-south1` on provisioned DB), Hosting security headers & Report-Only CSP |
 | **Configured — Awaiting Console/Env Setup** | Email/Password Auth toggle, Analytics (`VITE_FIREBASE_MEASUREMENT_ID`), FCM Web Push (`VITE_FIREBASE_VAPID_KEY` + service worker), App Check (`VITE_FIREBASE_RECAPTCHA_SITE_KEY`), Remote Config, Performance Monitoring, verified production domain |
 | **Deferred to Bare React Native Phase** | Crashlytics, Native FCM (Android/iOS), Native App Check (Play Integrity / DeviceCheck), App Distribution, In-App Messaging |
 | **Deferred Due to Spark Plan Limits** | Server-side custom claims, automated background email/FCM push schedulers, cross-client IP rate limiting, cross-client gapless statutory invoice locking, Blaze-restricted Storage uploads |
