@@ -1432,6 +1432,7 @@ test('Stage 22D: firebase.json and docs enforce named Firestore database targeti
     '../package.json',
     '../docs/FIREBASE_ARCHITECTURE.md',
     '../docs/FIREBASE_SETUP_GUIDE.md',
+    '../docs/FIREBASE_SECURITY_RULES.md',
     '../docs/PRODUCTION_LAUNCH_RUNBOOK.md',
     '../.github/workflows/ci-web.yml',
     '../.github/workflows/ci-security.yml',
@@ -1449,10 +1450,17 @@ test('Stage 22D: firebase.json and docs enforce named Firestore database targeti
         `${rel} must not use destructive --force in deploy command: ${cmd}`,
       );
       if (cmd.includes('firestore')) {
-        assert.ok(
-          cmd.includes(`firestore:${EXPECTED_DB_ID}:`),
-          `${rel} firestore deploy command must explicitly target firestore:${EXPECTED_DB_ID}:* — got: ${cmd}`,
-        );
+        const onlyMatch = cmd.match(/--only\s+(\S+)/);
+        assert.ok(onlyMatch, `${rel} firestore deploy command must include --only: ${cmd}`);
+        for (const target of onlyMatch[1].split(',')) {
+          if (target.includes('firestore')) {
+            assert.match(
+              target,
+              new RegExp(`^firestore:${EXPECTED_DB_ID}:(rules|indexes)$`),
+              `${rel} firestore target must explicitly specify ${EXPECTED_DB_ID} — got: ${target}`,
+            );
+          }
+        }
         assert.equal(
           cmd.includes('(default)'),
           false,
