@@ -278,14 +278,31 @@ export async function acceptInviteAtomic(
 }
 
 export async function revokeBusinessInvite(businessId: string, tokenHash: string): Promise<void> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Verified authentication required.');
+  }
   if (!VALID_ID_REGEX.test(businessId) || !/^[a-f0-9]{64}$/.test(tokenHash)) {
     throw new Error('Invalid invite reference.');
   }
   const now = serverNow();
+  const payloadHash = await sha256Hex(
+    JSON.stringify({ businessId, tokenHash, actorUid: user.uid, action: 'INVITE_REVOKED' }),
+  );
   await runFirestoreTransaction(`businessInvites/${tokenHash}`, async (tx, db) => {
     tx.update(doc(db, 'businessInvites', tokenHash), {
       status: 'REVOKED',
       updatedAt: now,
+    });
+    tx.set(doc(db, 'businesses', businessId, 'activityLogs', `inv_rvk_${tokenHash.slice(0, 24)}`), {
+      businessId,
+      actorUid: user.uid,
+      action: 'INVITE_REVOKED',
+      entityType: 'BusinessInvite',
+      entityId: tokenHash,
+      payloadHash,
+      createdAt: now,
     });
   });
 }
@@ -408,6 +425,21 @@ export async function updateBusinessSettingsAndSync(params: {
     return { ok: false, message: 'Legal name must be between 2 and 200 characters.' };
   }
   const now = serverNow();
+  const action =
+    params.lifecycleStage === BusinessLifecycleStage.PAUSED_CLOSED
+      ? 'BUSINESS_ARCHIVED'
+      : 'BUSINESS_SETTINGS_UPDATED';
+  const payloadHash = await sha256Hex(
+    JSON.stringify({
+      businessId: params.businessId,
+      legalName: cleanName,
+      entityType: params.entityType,
+      lifecycleStage: params.lifecycleStage,
+      fiscalStartMonth: params.fiscalStartMonth,
+      actorUid: user.uid,
+      action,
+    }),
+  );
 
   await runFirestoreTransaction(`businesses/${params.businessId}`, async (tx, db) => {
     tx.update(doc(db, 'businesses', params.businessId), {
@@ -431,6 +463,15 @@ export async function updateBusinessSettingsAndSync(params: {
       },
       { merge: true },
     );
+    tx.set(doc(db, 'businesses', params.businessId, 'activityLogs', `set_${Date.now()}`), {
+      businessId: params.businessId,
+      actorUid: user.uid,
+      action,
+      entityType: 'Business',
+      entityId: params.businessId,
+      payloadHash,
+      createdAt: now,
+    });
   });
 
   return { ok: true };

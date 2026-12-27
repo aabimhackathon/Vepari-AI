@@ -1513,13 +1513,32 @@ service cloud.firestore {
         && isVerifiedUser()
         && isValidMentorshipBooking(incoming())
         && (existing().founderUid == request.auth.uid || existing().mentorUid == request.auth.uid)
+        && existing().status != 'CANCELLED'
         && incoming().founderUid == existing().founderUid
         && incoming().mentorUid == existing().mentorUid
         && incoming().createdAt == existing().createdAt
         && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'sessionNotes', 'actionItems', 'updatedAt'])
-        && (!(existing().status in ['COMPLETED', 'CANCELLED']) || incoming().status == existing().status)
-        && (incoming().status != 'CONFIRMED' || existing().status == 'CONFIRMED' || existing().mentorUid == request.auth.uid)
-        && incoming().updatedAt == request.time;
+        && incoming().updatedAt == request.time
+        && (
+          // Same-status updates: notes & action items only
+          (incoming().status == existing().status
+            && (
+              (existing().status in ['REQUESTED', 'CONFIRMED'])
+              || (existing().status == 'COMPLETED' && existing().mentorUid == request.auth.uid)
+            ))
+          // REQUESTED -> CONFIRMED: mentor only
+          || (existing().status == 'REQUESTED'
+            && incoming().status == 'CONFIRMED'
+            && existing().mentorUid == request.auth.uid)
+          // CONFIRMED -> COMPLETED: mentor only (no skipping CONFIRMED)
+          || (existing().status == 'CONFIRMED'
+            && incoming().status == 'COMPLETED'
+            && existing().mentorUid == request.auth.uid)
+          // REQUESTED | CONFIRMED -> CANCELLED: either party, status/updatedAt only
+          || (existing().status in ['REQUESTED', 'CONFIRMED']
+            && incoming().status == 'CANCELLED'
+            && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt']))
+        );
       allow delete: if false;
     }
   }

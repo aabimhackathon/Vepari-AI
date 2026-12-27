@@ -6,6 +6,7 @@ import {
 } from '@firebase/rules-unit-testing';
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
@@ -579,4 +580,264 @@ test('Stage14-G. lifecyclePlans restrict docIds to explore/establish/grow and is
 
   await assertFails(getDoc(doc(ownerBDb, 'businesses', BIZ_A, 'lifecyclePlans', 'explore')));
   assert.ok(SHA256_SAMPLE.length === 64);
+});
+
+// Stage 19B — Complete mentorship booking state-machine, role-based note editing & audit log tests
+test('Stage19B-1. mentorshipBookings enforces strict mentor-only confirmation/completion, sequential transitions, and CANCELLED immutability', async () => {
+  const mentorDb = dbFor(testEnv, ACTORS.outsider);
+  const founderDb = dbFor(testEnv, ACTORS.ownerA);
+  const bystanderDb = dbFor(testEnv, ACTORS.ownerB);
+
+  const seedBooking = async (id) => {
+    await assertSucceeds(
+      setDoc(doc(founderDb, 'mentorshipBookings', id), {
+        founderUid: ACTORS.ownerA.uid,
+        founderName: 'Owner A',
+        mentorUid: ACTORS.outsider.uid,
+        mentorName: 'Mentor Demo',
+        topic: 'Working capital planning',
+        scheduledStartIso: '2026-12-30T10:00:00.000Z',
+        durationMinutes: 45,
+        status: 'REQUESTED',
+        sessionNotes: '',
+        actionItems: [],
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      }),
+    );
+  };
+
+  // Path 1: REQUESTED -> CONFIRMED -> COMPLETED
+  await seedBooking('mbk-flow');
+  await assertFails(getDoc(doc(bystanderDb, 'mentorshipBookings', 'mbk-flow')));
+  await assertFails(
+    updateDoc(doc(bystanderDb, 'mentorshipBookings', 'mbk-flow'), {
+      sessionNotes: 'Intrusion attempt',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Founder cannot confirm or complete directly from REQUESTED
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'CONFIRMED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'COMPLETED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  // Mentor cannot skip CONFIRMED straight to COMPLETED
+  await assertFails(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'COMPLETED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Both founder and mentor can prep agenda notes while REQUESTED
+  await assertSucceeds(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      sessionNotes: 'Preparing Q3 cash ledger summary.',
+      actionItems: ['Share trial balance'],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Mentor confirms; founder still cannot mark COMPLETED
+  await assertSucceeds(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'CONFIRMED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'COMPLETED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Founder can update prep notes while CONFIRMED
+  await assertSucceeds(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      actionItems: ['Share trial balance', 'Bring GST summary'],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Mentor marks COMPLETED with final wrap-up notes
+  await assertSucceeds(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'COMPLETED',
+      sessionNotes: 'Final mentor review complete.',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // COMPLETED: mentor can finalize notes, founder cannot edit notes, nobody can reopen or cancel
+  await assertSucceeds(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-flow'), {
+      sessionNotes: 'Final mentor review complete with follow-up.',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      sessionNotes: 'Founder overwrite attempt.',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-flow'), {
+      actionItems: ['Tampered item'],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'CONFIRMED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-flow'), {
+      status: 'CANCELLED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+
+  // Path 2: Cancellation immutability & no simultaneous note tampering
+  await seedBooking('mbk-cancel');
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-cancel'), {
+      status: 'CANCELLED',
+      sessionNotes: 'Sneaking note edit into cancel',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertSucceeds(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-cancel'), {
+      status: 'CANCELLED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  // Cancelled bookings are strictly immutable for both founder and mentor
+  await assertFails(
+    updateDoc(doc(founderDb, 'mentorshipBookings', 'mbk-cancel'), {
+      sessionNotes: 'Post-cancel note edit by founder',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-cancel'), {
+      sessionNotes: 'Post-cancel note edit by mentor',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-cancel'), {
+      actionItems: ['Post-cancel item'],
+      updatedAt: serverTimestamp(),
+    }),
+  );
+  await assertFails(
+    updateDoc(doc(mentorDb, 'mentorshipBookings', 'mbk-cancel'), {
+      status: 'CONFIRMED',
+      updatedAt: serverTimestamp(),
+    }),
+  );
+});
+
+test('Stage19B-2. Atomic audit logs for invite revocation & business settings update, plus deleteField profile clearing', async () => {
+  const ownerDb = dbFor(testEnv, ACTORS.ownerA);
+  const inviteHash = '9'.repeat(64);
+
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await setDoc(doc(db, 'businessInvites', inviteHash), {
+      businessId: BIZ_A,
+      businessLegalName: 'Alpha Heritage Traders',
+      entityType: 'PRIVATE_LIMITED',
+      lifecycleStage: 'OPERATING',
+      invitedEmailLower: 'temp@demo.vepari.test',
+      role: 'SALES_STAFF',
+      status: 'PENDING',
+      createdBy: ACTORS.ownerA.uid,
+      expiresAtIso: new Date(Date.now() + 2 * 24 * 60 * 60 * 1000).toISOString(),
+      expiresAt: FUTURE_TS,
+      createdAt: PAST_TS,
+      updatedAt: PAST_TS,
+    });
+  });
+
+  // Revoke invite + atomic INVITE_REVOKED activity log succeeds
+  const revBatch = writeBatch(ownerDb);
+  revBatch.update(doc(ownerDb, 'businessInvites', inviteHash), {
+    status: 'REVOKED',
+    updatedAt: serverTimestamp(),
+  });
+  revBatch.set(doc(ownerDb, 'businesses', BIZ_A, 'activityLogs', `inv_rvk_${inviteHash.slice(0, 24)}`), {
+    businessId: BIZ_A,
+    actorUid: ACTORS.ownerA.uid,
+    action: 'INVITE_REVOKED',
+    entityType: 'BusinessInvite',
+    entityId: inviteHash,
+    payloadHash: SHA256_SAMPLE,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(revBatch.commit());
+
+  // Business settings update + atomic BUSINESS_SETTINGS_UPDATED activity log succeeds
+  const setBatch = writeBatch(ownerDb);
+  setBatch.update(doc(ownerDb, 'businesses', BIZ_A), {
+    legalName: 'Alpha Heritage Traders Ltd',
+    entityType: 'PRIVATE_LIMITED',
+    lifecycleStage: 'OPERATING',
+    fiscalStartMonth: 4,
+    updatedAt: serverTimestamp(),
+  });
+  setBatch.set(doc(ownerDb, 'businesses', BIZ_A, 'activityLogs', 'set_stage19b'), {
+    businessId: BIZ_A,
+    actorUid: ACTORS.ownerA.uid,
+    action: 'BUSINESS_SETTINGS_UPDATED',
+    entityType: 'Business',
+    entityId: BIZ_A,
+    payloadHash: SHA256_SAMPLE,
+    createdAt: serverTimestamp(),
+  });
+  await assertSucceeds(setBatch.commit());
+
+  // Clearing optional sector/city/stateCode via deleteField() passes schema rules
+  await assertSucceeds(
+    setDoc(
+      doc(ownerDb, 'businesses', BIZ_A, 'profile', 'memory'),
+      {
+        businessId: BIZ_A,
+        udyamStatus: 'SELF_DECLARED',
+        sector: 'Textiles',
+        city: 'Coimbatore',
+        stateCode: '33',
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  );
+  await assertSucceeds(
+    setDoc(
+      doc(ownerDb, 'businesses', BIZ_A, 'profile', 'memory'),
+      {
+        businessId: BIZ_A,
+        udyamStatus: 'SELF_DECLARED',
+        sector: deleteField(),
+        city: deleteField(),
+        stateCode: deleteField(),
+        updatedAt: serverTimestamp(),
+      },
+      { merge: true },
+    ),
+  );
 });

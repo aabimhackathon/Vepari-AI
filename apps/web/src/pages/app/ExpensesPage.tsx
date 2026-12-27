@@ -98,6 +98,7 @@ export default function ExpensesPage() {
     }
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const id = `exp_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const res = await saveExpenseDocument(activeBusinessId, id, {
@@ -116,6 +117,8 @@ export default function ExpensesPage() {
         setNotice('Expense recorded as DRAFT.');
         await loadData();
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save expense record.');
     } finally {
       setBusy(false);
     }
@@ -124,6 +127,7 @@ export default function ExpensesPage() {
   const handleTransition = async (id: string, status: FinancialDocStatus) => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const res = await transitionExpenseStatus(activeBusinessId, id, status);
       if (!res.ok) setError(res.message);
@@ -131,6 +135,8 @@ export default function ExpensesPage() {
         setNotice(`Expense updated to ${status}.`);
         await loadData();
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to update expense status.');
     } finally {
       setBusy(false);
     }

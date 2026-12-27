@@ -61,6 +61,7 @@ export default function AccountingPage() {
   const [accounts, setAccounts] = useState<LedgerAccountRecord[]>([]);
   const [transactions, setTransactions] = useState<(AccountingTransactionRecord & { id?: string })[]>([]);
   const [entries, setEntries] = useState<LedgerEntryRecord[]>([]);
+  const [entriesHasMore, setEntriesHasMore] = useState(false);
   const [fiscalYearCode, setFiscalYearCode] = useState('FY2026-27');
   const [periodStatus, setPeriodStatus] = useState<FiscalPeriodStatus>(FiscalPeriodStatus.OPEN);
   const [ledgerFilter, setLedgerFilter] = useState('');
@@ -114,6 +115,7 @@ export default function AccountingPage() {
       setAccounts(accs);
       setTransactions(txs.items);
       setEntries(ents.items);
+      setEntriesHasMore(ents.hasMore);
     } catch {
       setError('Unable to load accounting records for this company.');
     } finally {
@@ -125,6 +127,7 @@ export default function AccountingPage() {
     setAccounts([]);
     setTransactions([]);
     setEntries([]);
+    setEntriesHasMore(false);
     setNotice(null);
     setError(null);
     void loadAll();
@@ -257,6 +260,7 @@ export default function AccountingPage() {
     if (!reverseTarget?.id) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const revTxId = `rev_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
       const res = await reversePostedVoucher(
@@ -274,6 +278,8 @@ export default function AccountingPage() {
       setReverseTarget(null);
       setRevRefNo('');
       await loadAll();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to reverse voucher right now.');
     } finally {
       setBusy(false);
     }
@@ -282,6 +288,7 @@ export default function AccountingPage() {
   const handlePeriodLock = async (next: FiscalPeriodStatus) => {
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await updateFiscalPeriodStatus(activeBusinessId, fiscalYearCode, next);
       setPeriodStatus(next);
@@ -344,6 +351,14 @@ export default function AccountingPage() {
         <div role="status" className="rounded-[4px] border border-[#5A6B4F]/35 bg-[#5A6B4F]/10 px-4 py-3 text-sm text-[#3F4D36] dark:text-[#B9CEAA] flex items-center gap-2">
           <CheckCircle2 className="h-4 w-4 shrink-0" />
           <span>{notice}</span>
+        </div>
+      )}
+      {entriesHasMore && (
+        <div role="status" className="rounded-[4px] border border-[#B07E2A]/35 bg-[#B07E2A]/10 px-4 py-3 text-xs text-[#6B4A12] dark:text-[#E5C17A] flex items-center gap-2">
+          <AlertCircle className="h-4 w-4 shrink-0" />
+          <span>
+            Showing the latest 200 ledger lines. Trial Balance turnover, Profit &amp; Loss, and Cash Flow reflect this bounded window; Balance Sheet totals remain exact from authoritative account balances.
+          </span>
         </div>
       )}
 

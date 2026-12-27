@@ -1,8 +1,11 @@
+import { FiscalPeriodStatus } from '@vepari/accounting-core';
 import { orderBy, where, doc, type QueryConstraint } from 'firebase/firestore';
 import {
+  getFirebaseAuth,
   listCollectionBounded,
   runFirestoreTransaction,
   serverNow,
+  sha256Hex,
 } from '../../lib/firebase/index.ts';
 import {
   canTransitionFinancialDocStatus,
@@ -72,13 +75,22 @@ export async function transitionExpenseStatus(
   expenseId: string,
   nextStatus: FinancialDocStatus,
 ): Promise<{ ok: true } | { ok: false; message: string }> {
+  const auth = getFirebaseAuth();
+  const user = auth?.currentUser;
+  if (!user || !user.emailVerified) {
+    return { ok: false, message: 'Verified authentication is required to update expense status.' };
+  }
   if (!VALID_ID_REGEX.test(businessId) || !VALID_ID_REGEX.test(expenseId)) {
     return { ok: false, message: 'Invalid business or expense ID.' };
   }
   const now = serverNow();
+  const payloadHash = await sha256Hex(
+    JSON.stringify({ businessId, expenseId, nextStatus, actorUid: user.uid }),
+  );
   return runFirestoreTransaction(`businesses/${businessId}/expenses/${expenseId}`, async (tx, db) => {
     const ref = doc(db, 'businesses', businessId, 'expenses', expenseId);
-    const snap = await tx.get(ref);
+    const settingRef = doc(db, 'businesses', businessId, 'settings', 'fiscal_default');
+    const [snap, settingSnap] = await Promise.all([tx.get(ref), tx.get(settingRef)]);
     if (!snap.exists()) {
       return { ok: false as const, message: 'Expense does not exist.' };
     }
@@ -89,9 +101,45 @@ export async function transitionExpenseStatus(
         message: `Invalid expense status transition from ${existingData.status} to ${nextStatus}.`,
       };
     }
+    const periodStatus =
+      (settingSnap.data()?.periodStatus as FiscalPeriodStatus | undefined) ??
+      FiscalPeriodStatus.OPEN;
+    if (nextStatus === 'ISSUED' && periodStatus !== FiscalPeriodStatus.OPEN) {
+      return {
+        ok: false as const,
+        message: `Cannot issue expense while fiscal period status is ${periodStatus}.`,
+      };
+    }
+    const validated = validateFinancialDocInput({
+      docNo: existingData.docNo,
+      counterpartyName: existingData.counterpartyName,
+      amountPaise: existingData.amountPaise,
+      ...(existingData.taxPaise !== undefined ? { taxPaise: existingData.taxPaise } : {}),
+      status: existingData.status === 'ISSUED' ? 'ISSUED' : 'DRAFT',
+      issueDate: existingData.issueDate,
+    });
+    if (!validated.ok) {
+      return validated;
+    }
     tx.update(ref, {
       status: nextStatus,
       updatedAt: now,
+    });
+    const auditAction =
+      nextStatus === 'ISSUED'
+        ? 'EXPENSE_ISSUED'
+        : nextStatus === 'PAID'
+          ? 'EXPENSE_PAID'
+          : 'EXPENSE_CANCELLED';
+    const activityId = `exp_${expenseId}_${nextStatus.toLowerCase()}`.slice(0, 128);
+    tx.set(doc(db, 'businesses', businessId, 'activityLogs', activityId), {
+      businessId,
+      actorUid: user.uid,
+      action: auditAction,
+      entityType: 'Expense',
+      entityId: expenseId,
+      payloadHash,
+      createdAt: now,
     });
     return { ok: true as const };
   });

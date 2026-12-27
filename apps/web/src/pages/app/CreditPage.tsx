@@ -116,6 +116,7 @@ export default function CreditPage() {
     if (!rec.id) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       await upsertCreditRecord(activeBusinessId, rec.id, {
         direction: rec.direction,
@@ -127,6 +128,8 @@ export default function CreditPage() {
       });
       setNotice('Credit record settled and locked.');
       await loadData();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to settle credit record.');
     } finally {
       setBusy(false);
     }

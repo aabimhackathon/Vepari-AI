@@ -24,12 +24,17 @@ import { OperationType } from './firebaseErrors.ts';
 
 export const DEFAULT_QUERY_LIMIT = 20;
 export const MAX_QUERY_LIMIT = 50;
+export const HARD_MAX_QUERY_LIMIT = 500;
 
 export function clampPageSize(requested?: number, max = MAX_QUERY_LIMIT): number {
+  const safeMax =
+    typeof max === 'number' && Number.isFinite(max) && max >= 1
+      ? Math.min(Math.floor(max), HARD_MAX_QUERY_LIMIT)
+      : MAX_QUERY_LIMIT;
   if (typeof requested !== 'number' || !Number.isFinite(requested) || requested < 1) {
-    return DEFAULT_QUERY_LIMIT;
+    return Math.min(DEFAULT_QUERY_LIMIT, safeMax);
   }
-  return Math.min(Math.floor(requested), max);
+  return Math.min(Math.floor(requested), safeMax);
 }
 
 export function requireFirestore(): Firestore {
@@ -63,10 +68,11 @@ export async function listCollectionBounded<T>(
   collectionPath: string,
   constraints: readonly QueryConstraint[],
   pageSize = DEFAULT_QUERY_LIMIT,
+  maxLimit = MAX_QUERY_LIMIT,
 ): Promise<{ items: T[]; hasMore: boolean }> {
   const db = getFirebaseFirestore();
   if (!db) return { items: [], hasMore: false };
-  const safeLimit = clampPageSize(pageSize);
+  const safeLimit = clampPageSize(pageSize, maxLimit);
   try {
     const q = query(collection(db, collectionPath), ...constraints, limit(safeLimit + 1));
     const snapshot = await getDocs(q);

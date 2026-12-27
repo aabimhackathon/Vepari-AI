@@ -213,6 +213,7 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     setMembershipsLoading(true);
     try {
       const items = await listMyMemberships(current.uid);
+      if (userRef.current?.uid !== current.uid) return;
       setMemberships(items);
       const activeList = items.filter((m) => m.status === 'ACTIVE');
       const stored = preferredBusinessId ?? readStoredActiveBusiness(current.uid);
@@ -226,7 +227,9 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
     } catch {
       // Non-fatal; workspace displays honest empty/retry state.
     } finally {
-      setMembershipsLoading(false);
+      if (userRef.current?.uid === current.uid) {
+        setMembershipsLoading(false);
+      }
     }
   }, []);
 
@@ -251,6 +254,8 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
         ? await syncAuthenticatedUserProfile(currentUser, themeRef.current)
         : await getUserProfile(currentUser.uid);
 
+      if (userRef.current?.uid !== currentUser.uid) return;
+
       lastSyncedKeyRef.current = syncKey;
       setProfile(loadedProfile);
 
@@ -266,17 +271,23 @@ export function FirebaseProvider({ children }: { children: ReactNode }) {
       } else {
         try {
           const marker = await getCurrentAdminMarker();
+          if (userRef.current?.uid !== currentUser.uid) return;
           setAdminRole(marker?.role ?? null);
         } catch {
+          if (userRef.current?.uid !== currentUser.uid) return;
           setAdminRole(null);
         }
+        if (userRef.current?.uid !== currentUser.uid) return;
         await refreshMemberships();
       }
     } catch {
+      if (userRef.current?.uid !== currentUser.uid) return;
       setProfileError('We could not load your account profile right now. Please retry.');
       setAdminRole(null);
     } finally {
-      setProfileLoading(false);
+      if (userRef.current?.uid === currentUser.uid) {
+        setProfileLoading(false);
+      }
     }
   }, [refreshMemberships]);
 

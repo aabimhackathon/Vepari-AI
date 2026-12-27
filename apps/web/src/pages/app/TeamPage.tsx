@@ -174,6 +174,7 @@ export default function TeamPage() {
     if (!revokeTarget) return;
     setBusy(true);
     setError(null);
+    setNotice(null);
     try {
       const res = await revokeBusinessMember({
         businessId: activeBusinessId,
@@ -188,6 +189,8 @@ export default function TeamPage() {
         setNotice('Member access revoked.');
         await loadData();
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to revoke member access right now.');
     } finally {
       setBusy(false);
       setRevokeTarget(null);

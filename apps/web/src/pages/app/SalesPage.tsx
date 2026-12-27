@@ -147,6 +147,8 @@ export default function SalesPage() {
       setCustomerName('');
       await loadData();
       setTab('invoices');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to save invoice right now.');
     } finally {
       setBusy(false);
     }
@@ -223,6 +225,10 @@ export default function SalesPage() {
           <span>{notice}</span>
         </div>
       )}
+
+      <div className="rounded-[4px] border border-[#3B2F2A]/15 dark:border-[#C8A96B]/20 bg-[#F2E8D6]/40 dark:bg-[#2A1B17]/50 px-4 py-2.5 text-xs leading-relaxed text-[#3B2F2A]/80 dark:text-[#F2E8D6]/80">
+        <strong>GST scope note:</strong> Computes integer-paise line-item subtotals, combined GST (<span className="font-mono-tabular">taxPaise</span>), and grand totals with lifecycle locking. Invoice serials are client-generated and <strong>not gapless</strong>. CGST/SGST/IGST splits, HSN/SAC codes, and place-of-supply tax calculations are <strong>not yet implemented</strong>; consult your CA before statutory filing.
+      </div>
 
       <TabStrip
         ariaLabel="Sales tabs"

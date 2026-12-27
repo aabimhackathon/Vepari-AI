@@ -154,9 +154,9 @@ export default function CompanySettingsPage() {
       }
       await updateBusinessMemoryProfile(activeBusinessId, {
         udyamStatus,
-        ...(sector.trim() ? { sector: sector.trim() } : {}),
-        ...(city.trim() ? { city: city.trim() } : {}),
-        ...(stateCode.trim() ? { stateCode: stateCode.trim() } : {}),
+        sector: sector.trim(),
+        city: city.trim(),
+        stateCode: stateCode.trim(),
       });
       await refreshMemberships(activeBusinessId);
       setMessage('Company settings and Business Memory profile updated.');
@@ -171,6 +171,7 @@ export default function CompanySettingsPage() {
     if (!activeBusinessId || !activeRole || !isOwner) return;
     setBusyAction(true);
     setError(null);
+    setMessage(null);
     try {
       const res = await updateBusinessSettingsAndSync({
         businessId: activeBusinessId,
@@ -187,6 +188,8 @@ export default function CompanySettingsPage() {
         await refreshMemberships(activeBusinessId);
         setMessage('Company archived as PAUSED_CLOSED. Ledgers remain preserved read-only.');
       }
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to archive company right now.');
     } finally {
       setBusyAction(false);
       setArchiveOpen(false);

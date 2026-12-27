@@ -239,6 +239,7 @@ export async function listVaultDocuments(
     `businesses/${businessId}/documents`,
     constraints,
     pageSize,
+    60,
   );
   return res.items;
 }

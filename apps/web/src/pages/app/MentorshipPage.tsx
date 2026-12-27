@@ -3,6 +3,8 @@ import { CalendarPlus, GraduationCap } from 'lucide-react';
 import { useAuth } from '../../context/AuthContext.tsx';
 import {
   applyAsMentor,
+  canEditBookingNotes,
+  canTransitionBookingStatus,
   downloadMentorshipIcs,
   listApprovedMentors,
   listMyMentorshipBookings,
@@ -141,6 +143,8 @@ export default function MentorshipPage() {
   }
 
   async function handleSaveNotes(bookingId: string) {
+    setError(null);
+    setFeedback(null);
     try {
       await updateMentorshipBooking(bookingId, {
         sessionNotes: notesDraft,
@@ -149,8 +153,8 @@ export default function MentorshipPage() {
       setEditingNotesId(null);
       setFeedback('Session notes and action plan saved.');
       await load();
-    } catch {
-      setError('Could not save session notes.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Could not save session notes.');
     }
   }
 
@@ -270,35 +274,52 @@ export default function MentorshipPage() {
 
                   <div className="flex flex-wrap items-center gap-2">
                     {(['CONFIRMED', 'COMPLETED', 'CANCELLED'] as readonly BookingStatus[]).map((next) => {
-                      const isTerminal = b.status === 'COMPLETED' || b.status === 'CANCELLED';
-                      const blocked = b.status === next || isTerminal || (next === 'CONFIRMED' && !isMentor);
+                      const allowed = canTransitionBookingStatus(b.status, next, isMentor);
                       return (
                         <button
                           key={next}
                           type="button"
-                          disabled={blocked}
-                          onClick={() =>
+                          disabled={!allowed}
+                          onClick={() => {
+                            setError(null);
+                            setFeedback(null);
                             void updateMentorshipBooking(b.id, { status: next })
-                              .then(load)
-                              .catch(() => setError('Could not update booking status. Check booking permissions and try again.'))
-                          }
+                              .then(async () => {
+                                setEditingNotesId(null);
+                                setFeedback(`Session status updated to ${next}.`);
+                                await load();
+                              })
+                              .catch((err) =>
+                                setError(
+                                  err instanceof Error
+                                    ? err.message
+                                    : 'Could not update booking status. Check booking permissions and try again.',
+                                ),
+                              );
+                          }}
                           className="neo-btn-secondary px-2.5 py-1 text-[11px] rounded-[4px] disabled:opacity-40 cursor-pointer"
                         >
                           Mark {next}
                         </button>
                       );
                     })}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setEditingNotesId(isEditing ? null : b.id);
-                        setNotesDraft(b.sessionNotes ?? '');
-                        setActionsDraft((b.actionItems ?? []).join('\n'));
-                      }}
-                      className="neo-btn-secondary px-2.5 py-1 text-[11px] rounded-[4px] ml-auto cursor-pointer"
-                    >
-                      {isEditing ? 'Close Notes' : 'Notes & Action Plan'}
-                    </button>
+                    {canEditBookingNotes(b.status, isMentor) ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingNotesId(isEditing ? null : b.id);
+                          setNotesDraft(b.sessionNotes ?? '');
+                          setActionsDraft((b.actionItems ?? []).join('\n'));
+                        }}
+                        className="neo-btn-secondary px-2.5 py-1 text-[11px] rounded-[4px] ml-auto cursor-pointer"
+                      >
+                        {isEditing ? 'Close Notes' : 'Notes & Action Plan'}
+                      </button>
+                    ) : (
+                      <span className="text-[11px] opacity-60 ml-auto">
+                        {b.status === 'CANCELLED' ? 'Cancelled (read-only)' : 'Finalized by mentor'}
+                      </span>
+                    )}
                   </div>
 
                   {isEditing ? (

@@ -22,6 +22,7 @@ import {
   reversePostedVoucher,
   transitionInvoiceStatus,
 } from '../apps/web/src/services/accounting/accountingService.ts';
+import { transitionExpenseStatus } from '../apps/web/src/services/accounting/expenseService.ts';
 import {
   computeFiscalYearCode,
   ROLE_MODULE_PERMISSIONS,
@@ -38,7 +39,13 @@ import {
   computeWorkingCapitalGapPaise,
   evaluateOpportunityEligibility,
 } from '../apps/web/src/services/pillars/capitalService.ts';
-import { buildMentorshipIcs } from '../apps/web/src/services/pillars/mentorshipService.ts';
+import {
+  buildMentorshipIcs,
+  canEditBookingNotes,
+  canTransitionBookingStatus,
+  updateMentorshipBooking,
+} from '../apps/web/src/services/pillars/mentorshipService.ts';
+import { revokeBusinessInvite } from '../apps/web/src/services/businesses/membershipService.ts';
 import { computeListingMatchScore } from '../apps/web/src/services/pillars/networkService.ts';
 import {
   computeBreakEven,
@@ -71,7 +78,12 @@ import {
 } from '../apps/web/src/services/cms/cmsValidation.ts';
 import { validateSafeNotificationPayload } from '../apps/web/src/services/notifications/notificationValidation.ts';
 import { sanitizeAnalyticsParams } from '../apps/web/src/lib/firebase/analyticsSanitizer.ts';
-import { assertOnlineForWrite } from '../apps/web/src/lib/firebase/firestore.ts';
+import {
+  assertOnlineForWrite,
+  clampPageSize,
+  HARD_MAX_QUERY_LIMIT,
+  MAX_QUERY_LIMIT,
+} from '../apps/web/src/lib/firebase/firestore.ts';
 import {
   buildFirestoreErrorInfo,
   isFirebaseUnavailableError,
@@ -1114,6 +1126,126 @@ test('Stage 18D: GST invoice lifecycle transitions, integer-paise GST math, RBAC
     'utf8',
   );
   assert.match(firestoreHelperSrc, /id:\s*d\.id/);
+});
+
+test('Stage 19: bounded query ceiling prevents silent truncation, expense transitions enforce auth parity, and stale-account guards exist', async () => {
+  assert.equal(MAX_QUERY_LIMIT, 50);
+  assert.equal(HARD_MAX_QUERY_LIMIT, 500);
+  assert.equal(clampPageSize(200), 50);
+  assert.equal(clampPageSize(200, 200), 200);
+  assert.equal(clampPageSize(100, 100), 100);
+  assert.equal(clampPageSize(60, 60), 60);
+  assert.equal(clampPageSize(9999, 9999), 500);
+  assert.equal(clampPageSize(0, 200), 20);
+  assert.equal(clampPageSize(NaN, 10), 10);
+
+  const unauthExpense = await transitionExpenseStatus('biz-1', 'exp-1', 'ISSUED');
+  assert.equal(unauthExpense.ok, false);
+  if (!unauthExpense.ok) {
+    assert.match(unauthExpense.message, /Verified authentication is required/i);
+  }
+
+  const accountingServiceSrc = fs.readFileSync(
+    new URL('../apps/web/src/services/accounting/accountingService.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(accountingServiceSrc, /ledgerEntries`,\s*constraints,\s*pageSize,\s*200/);
+  assert.match(accountingServiceSrc, /creditRecords`,\s*constraints,\s*pageSize,\s*100/);
+  assert.match(accountingServiceSrc, /accounts`,\s*\[orderBy\('code', 'asc'\)\],\s*100,\s*100/);
+
+  const paperworkSrc = fs.readFileSync(
+    new URL('../apps/web/src/services/paperwork/paperworkService.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(paperworkSrc, /documents`,\s*constraints,\s*pageSize,\s*60/);
+
+  const expenseServiceSrc = fs.readFileSync(
+    new URL('../apps/web/src/services/accounting/expenseService.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(expenseServiceSrc, /EXPENSE_ISSUED/);
+  assert.match(expenseServiceSrc, /EXPENSE_PAID/);
+  assert.match(expenseServiceSrc, /EXPENSE_CANCELLED/);
+  assert.match(expenseServiceSrc, /entityType:\s*'Expense'/);
+  assert.match(expenseServiceSrc, /FiscalPeriodStatus\.OPEN/);
+
+  const accountingPageSrc = fs.readFileSync(
+    new URL('../apps/web/src/pages/app/AccountingPage.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(accountingPageSrc, /entriesHasMore/);
+  assert.match(accountingPageSrc, /latest 200 ledger lines/i);
+
+  const providerSrc = fs.readFileSync(
+    new URL('../apps/web/src/components/FirebaseProvider.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(providerSrc, /userRef\.current\?\.uid !== currentUser\.uid/);
+  assert.match(providerSrc, /userRef\.current\?\.uid !== current\.uid/);
+});
+
+test('Stage 19B: mentorship state machine, invite/settings audit logging, profile field clearing, and GST scope disclosure', async () => {
+  // Founder permissions
+  assert.equal(canTransitionBookingStatus('REQUESTED', 'CONFIRMED', false), false);
+  assert.equal(canTransitionBookingStatus('REQUESTED', 'COMPLETED', false), false);
+  assert.equal(canTransitionBookingStatus('REQUESTED', 'CANCELLED', false), true);
+  assert.equal(canTransitionBookingStatus('CONFIRMED', 'COMPLETED', false), false);
+  assert.equal(canTransitionBookingStatus('CONFIRMED', 'CANCELLED', false), true);
+  assert.equal(canTransitionBookingStatus('COMPLETED', 'REQUESTED', false), false);
+  assert.equal(canTransitionBookingStatus('CANCELLED', 'CONFIRMED', false), false);
+
+  // Mentor permissions (no skipping CONFIRMED)
+  assert.equal(canTransitionBookingStatus('REQUESTED', 'CONFIRMED', true), true);
+  assert.equal(canTransitionBookingStatus('REQUESTED', 'COMPLETED', true), false);
+  assert.equal(canTransitionBookingStatus('REQUESTED', 'CANCELLED', true), true);
+  assert.equal(canTransitionBookingStatus('CONFIRMED', 'COMPLETED', true), true);
+  assert.equal(canTransitionBookingStatus('CONFIRMED', 'CANCELLED', true), true);
+  assert.equal(canTransitionBookingStatus('COMPLETED', 'CANCELLED', true), false);
+  assert.equal(canTransitionBookingStatus('CANCELLED', 'COMPLETED', true), false);
+
+  // Note editing permissions
+  assert.equal(canEditBookingNotes('REQUESTED', false), true);
+  assert.equal(canEditBookingNotes('CONFIRMED', false), true);
+  assert.equal(canEditBookingNotes('COMPLETED', false), false);
+  assert.equal(canEditBookingNotes('COMPLETED', true), true);
+  assert.equal(canEditBookingNotes('CANCELLED', false), false);
+  assert.equal(canEditBookingNotes('CANCELLED', true), false);
+
+  // Auth checks fail safely when signed out
+  await assert.rejects(() => updateMentorshipBooking('mbk-1', { status: 'CONFIRMED' }), /Verified authentication/i);
+  await assert.rejects(() => revokeBusinessInvite('biz-1', 'a'.repeat(64)), /Verified authentication/i);
+
+  // Static rule assertions for mentorshipBookings hardening
+  const rulesSrc = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  assert.match(rulesSrc, /existing\(\)\.status != 'CANCELLED'/);
+  assert.match(rulesSrc, /existing\(\)\.status == 'CONFIRMED'\s*&& incoming\(\)\.status == 'COMPLETED'\s*&& existing\(\)\.mentorUid == request\.auth\.uid/);
+  assert.match(rulesSrc, /existing\(\)\.status == 'COMPLETED' && existing\(\)\.mentorUid == request\.auth\.uid/);
+
+  // Audit logging in membershipService
+  const membershipSrc = fs.readFileSync(
+    new URL('../apps/web/src/services/businesses/membershipService.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(membershipSrc, /INVITE_REVOKED/);
+  assert.match(membershipSrc, /BUSINESS_SETTINGS_UPDATED/);
+  assert.match(membershipSrc, /BUSINESS_ARCHIVED/);
+
+  // deleteField clearing in businessService
+  const businessSrc = fs.readFileSync(
+    new URL('../apps/web/src/services/businesses/businessService.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(businessSrc, /deleteField\(\)/);
+
+  // GST disclosure in SalesPage
+  const salesSrc = fs.readFileSync(
+    new URL('../apps/web/src/pages/app/SalesPage.tsx', import.meta.url),
+    'utf8',
+  );
+  assert.match(salesSrc, /not gapless/i);
+  assert.match(salesSrc, /CGST\/SGST\/IGST splits/i);
+  assert.match(salesSrc, /HSN\/SAC codes/i);
+  assert.match(salesSrc, /place-of-supply/i);
 });
 
 

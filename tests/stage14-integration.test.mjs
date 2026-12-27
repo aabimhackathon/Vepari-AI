@@ -220,5 +220,7 @@ test('Stage14 static security guard verification on firestore.rules', () => {
   assert.match(rules, /function isValidMentorshipBooking/);
   assert.match(rules, /docId in \['explore', 'establish', 'grow'\]/);
   assert.match(rules, /getAfter\(\/databases\/\$\(database\)\/documents\/networkEnquiries\/\$\(incoming\(\)\.enquiryId\)\)\.data\.status == 'ACCEPTED'/);
-  assert.match(rules, /!\(existing\(\)\.status in \['COMPLETED', 'CANCELLED'\]\) \|\| incoming\(\)\.status == existing\(\)\.status/);
+  assert.match(rules, /existing\(\)\.status != 'CANCELLED'/);
+  assert.match(rules, /existing\(\)\.status == 'CONFIRMED'\s*&& incoming\(\)\.status == 'COMPLETED'\s*&& existing\(\)\.mentorUid == request\.auth\.uid/);
+  assert.match(rules, /existing\(\)\.status == 'COMPLETED' && existing\(\)\.mentorUid == request\.auth\.uid/);
 });

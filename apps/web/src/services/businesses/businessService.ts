@@ -4,7 +4,7 @@ import {
   IndianEntityType,
   UdyamKybStatus,
 } from '@vepari/statutory-rules';
-import { doc, orderBy } from 'firebase/firestore';
+import { deleteField, doc, orderBy } from 'firebase/firestore';
 import {
   getDocumentOrNull,
   getFirebaseAuth,
@@ -305,20 +305,28 @@ export async function updateBusinessMemoryProfile(
   patch: Partial<Omit<BusinessMemoryProfileRecord, 'businessId' | 'updatedAt'>>,
 ): Promise<void> {
   if (!VALID_ID_REGEX.test(businessId)) throw new Error('Invalid business ID.');
-  await setDocumentSafe(
-    `businesses/${businessId}/profile/memory`,
-    {
-      businessId,
-      udyamStatus: patch.udyamStatus ?? UdyamKybStatus.SELF_DECLARED,
-      ...(patch.sector ? { sector: patch.sector.trim().slice(0, 120) } : {}),
-      ...(patch.city ? { city: patch.city.trim().slice(0, 100) } : {}),
-      ...(patch.stateCode && /^[0-9]{2}$/.test(patch.stateCode)
-        ? { stateCode: patch.stateCode }
-        : {}),
-      updatedAt: serverNow(),
-    },
-    { merge: true },
-  );
+  const payload: Record<string, unknown> = {
+    businessId,
+    udyamStatus: patch.udyamStatus ?? UdyamKybStatus.SELF_DECLARED,
+    updatedAt: serverNow(),
+  };
+  if (patch.sector !== undefined) {
+    const cleanSector = patch.sector.trim().slice(0, 120);
+    payload.sector = cleanSector ? cleanSector : deleteField();
+  }
+  if (patch.city !== undefined) {
+    const cleanCity = patch.city.trim().slice(0, 100);
+    payload.city = cleanCity ? cleanCity : deleteField();
+  }
+  if (patch.stateCode !== undefined) {
+    const cleanState = patch.stateCode.trim();
+    if (!cleanState) {
+      payload.stateCode = deleteField();
+    } else if (/^[0-9]{2}$/.test(cleanState)) {
+      payload.stateCode = cleanState;
+    }
+  }
+  await setDocumentSafe(`businesses/${businessId}/profile/memory`, payload, { merge: true });
 }
 
 export async function listBusinessCounterparties(

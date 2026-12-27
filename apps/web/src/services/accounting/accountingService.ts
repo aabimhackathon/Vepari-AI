@@ -441,6 +441,7 @@ export async function listLedgerEntriesBounded(
     `businesses/${businessId}/ledgerEntries`,
     constraints,
     pageSize,
+    200,
   );
 }
 
@@ -506,6 +507,7 @@ export async function listCreditRecordsBounded(
     `businesses/${businessId}/creditRecords`,
     constraints,
     pageSize,
+    100,
   );
 }
 
@@ -656,6 +658,7 @@ export async function listLedgerAccounts(businessId: string): Promise<LedgerAcco
   const res = await listCollectionBounded<LedgerAccountRecord>(
     `businesses/${businessId}/accounts`,
     [orderBy('code', 'asc')],
+    100,
     100,
   );
   return res.items;

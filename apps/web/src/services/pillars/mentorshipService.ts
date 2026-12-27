@@ -217,6 +217,31 @@ export async function requestMentorshipBooking(input: {
   return bookingId;
 }
 
+export function canTransitionBookingStatus(
+  from: BookingStatus,
+  to: BookingStatus,
+  isMentor: boolean,
+): boolean {
+  if (from === 'CANCELLED' || from === 'COMPLETED') return false;
+  if (from === 'REQUESTED') {
+    if (to === 'CONFIRMED') return isMentor;
+    if (to === 'CANCELLED') return true;
+    return false;
+  }
+  if (from === 'CONFIRMED') {
+    if (to === 'COMPLETED') return isMentor;
+    if (to === 'CANCELLED') return true;
+    return false;
+  }
+  return false;
+}
+
+export function canEditBookingNotes(status: BookingStatus, isMentor: boolean): boolean {
+  if (status === 'CANCELLED') return false;
+  if (status === 'COMPLETED') return isMentor;
+  return true;
+}
+
 export async function updateMentorshipBooking(
   bookingId: string,
   patch: {
@@ -225,6 +250,10 @@ export async function updateMentorshipBooking(
     readonly actionItems?: readonly string[];
   },
 ): Promise<void> {
+  const user = getFirebaseAuth()?.currentUser;
+  if (!user || !user.emailVerified) {
+    throw new Error('Verified authentication is required to update a mentorship booking.');
+  }
   if (!VALID_ID_REGEX.test(bookingId)) throw new Error('Invalid booking ID.');
   const update: Record<string, unknown> = { updatedAt: serverNow() };
   if (patch.status) update.status = patch.status;
