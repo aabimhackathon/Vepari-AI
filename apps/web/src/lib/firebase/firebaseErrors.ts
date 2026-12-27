@@ -161,6 +161,9 @@ export function mapFirestoreError(error: unknown): MappedFirebaseError {
 const EMAIL_PATTERN = /[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}/g;
 const JWT_PATTERN = /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]*/g;
 const BEARER_PATTERN = /Bearer\s+\S+/gi;
+const GSTIN_PATTERN = /\b[0-9]{2}[A-Z]{5}[0-9]{4}[A-Z][1-9A-Z]Z[0-9A-Z]\b/g;
+const PAN_PATTERN = /\b[A-Z]{5}[0-9]{4}[A-Z]\b/g;
+const AADHAAR_PATTERN = /\b\d{4}[\s-]\d{4}[\s-]\d{4}\b/g;
 
 function isProductionRuntime(): boolean {
   const env = ((import.meta as { env?: Record<string, unknown> }).env ?? {}) as Record<
@@ -183,7 +186,10 @@ export function redactPotentialPii(message: string): string {
   return message
     .replace(BEARER_PATTERN, 'Bearer [REDACTED]')
     .replace(JWT_PATTERN, '[REDACTED_TOKEN]')
-    .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]');
+    .replace(EMAIL_PATTERN, '[REDACTED_EMAIL]')
+    .replace(GSTIN_PATTERN, '[REDACTED_GSTIN]')
+    .replace(PAN_PATTERN, '[REDACTED_PAN]')
+    .replace(AADHAAR_PATTERN, '[REDACTED_AADHAAR]');
 }
 
 export function buildFirestoreErrorInfo(

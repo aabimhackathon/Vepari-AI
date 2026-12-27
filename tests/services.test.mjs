@@ -1248,6 +1248,25 @@ test('Stage 19B: mentorship state machine, invite/settings audit logging, profil
   assert.match(salesSrc, /place-of-supply/i);
 });
 
+test('Stage 20: hosting cache headers are configured and error redaction strips PAN, GSTIN, and Aadhaar', () => {
+  const firebaseJson = JSON.parse(fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const headerSources = new Map(firebaseJson.hosting.headers.map((h) => [h.source, h.headers]));
+
+  const assetHeaders = headerSources.get('/assets/*.@(js|css)');
+  assert.ok(assetHeaders?.some((h) => h.key === 'Cache-Control' && h.value.includes('immutable')));
+
+  const indexHeaders = headerSources.get('/index.html');
+  assert.ok(indexHeaders?.some((h) => h.key === 'Cache-Control' && h.value === 'no-cache'));
+
+  const manifestHeaders = headerSources.get('/@(site.webmanifest|robots.txt|sitemap.xml)');
+  assert.ok(manifestHeaders?.some((h) => h.key === 'Cache-Control' && h.value.includes('max-age=3600')));
+
+  assert.equal(
+    redactPotentialPii('Err GST 27ABCDE1234F1Z5 PAN ABCDE1234F UID 1234 5678 9012 mail a@b.co Bearer tok'),
+    'Err GST [REDACTED_GSTIN] PAN [REDACTED_PAN] UID [REDACTED_AADHAAR] mail [REDACTED_EMAIL] Bearer [REDACTED]',
+  );
+});
+
 
 
 
