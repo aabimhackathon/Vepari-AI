@@ -17,6 +17,10 @@ export function initFirebasePerformance(): FirebasePerformance | null {
   }
   const app = getFirebaseApp();
   if (!app) return null;
-  cachedPerformance = getPerformance(app);
-  return cachedPerformance;
+  try {
+    cachedPerformance = getPerformance(app);
+    return cachedPerformance;
+  } catch {
+    return null;
+  }
 }

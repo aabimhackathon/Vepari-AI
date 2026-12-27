@@ -1267,6 +1267,51 @@ test('Stage 20: hosting cache headers are configured and error redaction strips 
   );
 });
 
+test('Stage 21: App Check/Performance/Messaging fail safely, CSP remains report-only and covers required origins, and rules have no open allow-true', () => {
+  const appCheckSrc = fs.readFileSync(
+    new URL('../apps/web/src/lib/firebase/appCheck.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(appCheckSrc, /try\s*\{[\s\S]*initializeAppCheck\(/);
+  assert.match(appCheckSrc, /catch\s*\{\s*return null;/);
 
+  const perfSrc = fs.readFileSync(
+    new URL('../apps/web/src/lib/firebase/performance.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(perfSrc, /try\s*\{[\s\S]*getPerformance\(/);
+  assert.match(perfSrc, /catch\s*\{\s*return null;/);
 
+  const msgSrc = fs.readFileSync(
+    new URL('../apps/web/src/lib/firebase/messaging.ts', import.meta.url),
+    'utf8',
+  );
+  assert.match(msgSrc, /!rawPath\.startsWith\('\/\/'\)/);
+  assert.match(msgSrc, /try\s*\{[\s\S]*getMessaging\(app\)/);
 
+  const firebaseJson = JSON.parse(fs.readFileSync(new URL('../firebase.json', import.meta.url), 'utf8'));
+  const catchAll = firebaseJson.hosting.headers.find((h) => h.source === '**');
+  const cspHeader = catchAll?.headers.find((h) => h.key === 'Content-Security-Policy-Report-Only');
+  const enforcingCsp = catchAll?.headers.find((h) => h.key === 'Content-Security-Policy');
+  assert.ok(cspHeader, 'CSP must remain in Report-Only mode pending staging verification');
+  assert.equal(enforcingCsp, undefined, 'CSP must not be prematurely promoted to enforcing mode');
+  for (const origin of [
+    'https://fonts.googleapis.com',
+    'https://fonts.gstatic.com',
+    'https://firestore.googleapis.com',
+    'wss://firestore.googleapis.com',
+    'https://identitytoolkit.googleapis.com',
+    'https://firebaseappcheck.googleapis.com',
+    'https://content-firebaseappcheck.googleapis.com',
+    'https://gen-lang-client-0356651259.firebaseapp.com',
+    'https://www.google.com',
+    'https://www.gstatic.com',
+  ]) {
+    assert.ok(cspHeader.value.includes(origin), `CSP report-only header missing required origin: ${origin}`);
+  }
+  assert.ok(!/script-src[^;]*'unsafe-inline'/.test(cspHeader.value));
+  assert.ok(!/script-src[^;]*'unsafe-eval'/.test(cspHeader.value));
+
+  const rulesSrc = fs.readFileSync(new URL('../firestore.rules', import.meta.url), 'utf8');
+  assert.ok(!/allow\s+[^;]*:\s*if\s+true\s*;/.test(rulesSrc), 'Firestore rules must not contain open allow-if-true statements');
+});

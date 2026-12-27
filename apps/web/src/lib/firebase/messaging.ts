@@ -119,15 +119,21 @@ export async function subscribeForegroundMessages(
   }
   const app = getFirebaseApp();
   if (!app) return () => {};
-  const messaging = getMessaging(app);
-  return onMessage(messaging, (message) => {
-    onPayload({
-      title: message.notification?.title,
-      body: message.notification?.body,
-      deepLinkPath:
-        typeof message.data?.deepLinkPath === 'string' && message.data.deepLinkPath.startsWith('/')
-          ? message.data.deepLinkPath
-          : undefined,
+  try {
+    const messaging = getMessaging(app);
+    return onMessage(messaging, (message) => {
+      const rawPath = message.data?.deepLinkPath;
+      const safePath =
+        typeof rawPath === 'string' && rawPath.startsWith('/') && !rawPath.startsWith('//')
+          ? rawPath
+          : undefined;
+      onPayload({
+        title: message.notification?.title,
+        body: message.notification?.body,
+        deepLinkPath: safePath,
+      });
     });
-  });
+  } catch {
+    return () => {};
+  }
 }

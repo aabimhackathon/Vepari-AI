@@ -25,9 +25,13 @@ export function initFirebaseAppCheck(): AppCheck | null {
   const app = getFirebaseApp();
   if (!app) return null;
 
-  cachedAppCheck = initializeAppCheck(app, {
-    provider: new ReCaptchaV3Provider(cfg.recaptchaSiteKey),
-    isTokenAutoRefreshEnabled: true,
-  });
-  return cachedAppCheck;
+  try {
+    cachedAppCheck = initializeAppCheck(app, {
+      provider: new ReCaptchaV3Provider(cfg.recaptchaSiteKey),
+      isTokenAutoRefreshEnabled: true,
+    });
+    return cachedAppCheck;
+  } catch {
+    return null;
+  }
 }
