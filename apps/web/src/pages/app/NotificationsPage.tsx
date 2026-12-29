@@ -165,7 +165,17 @@ export default function NotificationsPage() {
         eyebrow="Company · Alerts"
         title="Notifications Center"
         subtitle="Real-time alerts computed directly from overdue credit records, expiring vault documents, open network enquiries, and mentorship sessions."
-        actions={<StatusBadge label={`${alerts.length} ACTIVE`} tone={alerts.length > 0 ? 'bronze' : 'olive'} />}
+        actions={
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to="/app/monitoring"
+              className="neo-btn-secondary rounded-[4px] px-3 py-1.5 text-xs font-semibold whitespace-nowrap"
+            >
+              Sector Monitoring &amp; Preferences
+            </Link>
+            <StatusBadge label={`${alerts.length} ACTIVE`} tone={alerts.length > 0 ? 'bronze' : 'olive'} />
+          </div>
+        }
       />
 
       {error && <div role="alert" className="rounded-[6px] border border-[#9E4C3C]/40 bg-[#B45B4A]/10 px-4 py-3 text-sm text-[#8C3F31] dark:text-[#F0ADA0]">{error}</div>}

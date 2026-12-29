@@ -1323,15 +1323,28 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
   assert.equal(vercelJson.buildCommand, 'corepack pnpm run build');
   assert.equal(vercelJson.outputDirectory, 'apps/web/dist');
 
-  // SPA rewrite must route app routes to /index.html while excluding static asset prefixes/files
-  assert.equal(vercelJson.rewrites.length, 1);
-  const spaRule = vercelJson.rewrites[0];
+  // Compliance API rewrite must precede SPA fallback rewrite so /api/compliance/* hits /api/compliance.ts
+  assert.equal(vercelJson.rewrites.length, 2);
+  assert.deepEqual(vercelJson.rewrites[0], {
+    source: '/api/compliance/:complianceRoute+',
+    destination: '/api/compliance',
+  });
+  const spaRule = vercelJson.rewrites[1];
   assert.equal(spaRule.destination, '/index.html');
   const rewriteRegex = new RegExp(`^${spaRule.source}$`);
-  for (const shouldRewrite of ['/', '/auth/sign-in', '/app/accounting', '/admin', '/updates/launch-note', '/404']) {
+  for (const shouldRewrite of ['/', '/auth/sign-in', '/app/accounting', '/app/compliance', '/api-docs', '/admin', '/updates/launch-note', '/404']) {
     assert.equal(rewriteRegex.test(shouldRewrite), true, `SPA rewrite must match ${shouldRewrite}`);
   }
   for (const shouldBypass of [
+    '/api',
+    '/api/',
+    '/api/compliance/storage/status',
+    '/api/compliance/summary',
+    '/api/market/overview',
+    '/api/intelligence/overview',
+    '/api/monitoring/overview',
+    '/api/network/summary',
+    '/api/mentorship/summary',
     '/assets/index-123.js',
     '/assets/missing.js',
     '/assets/aistudio/Brand_15eb83ea.png',
@@ -1361,6 +1374,10 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
     assert.equal(vcMap.get(key), fbMap.get(key), `Header ${key} must match firebase.json verbatim`);
   }
   assert.equal(vcMap.has('Content-Security-Policy'), false, 'CSP must remain Report-Only');
+  const cspVal = vcMap.get('Content-Security-Policy-Report-Only') ?? '';
+  assert.match(cspVal, /img-src[^;]*blob:/, 'CSP img-src must allow blob: for authenticated image previews');
+  assert.match(cspVal, /frame-src[^;]*blob:/, 'CSP frame-src must allow blob: for authenticated PDF previews');
+  assert.match(cspVal, /connect-src[^;]*https:\/\/s3\.eu-central-003\.backblazeb2\.com/, 'CSP connect-src must allow Backblaze B2 S3 direct transfers');
 
   // Verify cache headers exist for immutable assets, index.html, root, and public metadata
   const vcHeaderSources = new Map(vercelJson.headers.map((h) => [h.source, h.headers]));
@@ -1369,10 +1386,10 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
   assert.ok(vcHeaderSources.get('/')?.some((h) => h.key === 'Cache-Control' && h.value === 'no-cache'));
   assert.ok(vcHeaderSources.get('/(site\\.webmanifest|robots\\.txt|sitemap\\.xml|llms\\.txt)')?.some((h) => h.key === 'Cache-Control' && h.value.includes('max-age=3600')));
 
-  // Verify firebase-blueprint.json documents all 34 concrete rule collection paths and valid $refs
+  // Verify firebase-blueprint.json documents all 78 concrete rule collection paths and valid $refs
   const blueprint = JSON.parse(fs.readFileSync(new URL('../firebase-blueprint.json', import.meta.url), 'utf8'));
   const bpPaths = new Set(Object.keys(blueprint.firestore));
-  assert.equal(bpPaths.size, 35, 'Expected 35 synchronized Firestore collection paths in firebase-blueprint.json');
+  assert.equal(bpPaths.size, 78, 'Expected 78 synchronized Firestore collection paths in firebase-blueprint.json');
   for (const [colPath, def] of Object.entries(blueprint.firestore)) {
     const refName = def.schema.$ref.replace('#/entities/', '');
     assert.ok(blueprint.entities[refName], `Missing entity ${refName} referenced by ${colPath}`);
@@ -1391,6 +1408,47 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
     '/networkConnections/{connectionId}',
     '/publicMentors/{mentorId}',
     '/mentorshipBookings/{bookingId}',
+    '/networkIndividualProfiles/{userId}',
+    '/networkBusinessProfiles/{businessId}',
+    '/networkConnectionRequests/{requestId}',
+    '/networkBlocks/{blockId}',
+    '/networkRelationshipNotes/{noteId}',
+    '/networkConversations/{conversationId}',
+    '/networkConversations/{conversationId}/messages/{messageId}',
+    '/networkTradeListings/{listingId}',
+    '/networkCollaborations/{opportunityId}',
+    '/networkReports/{reportId}',
+    '/networkVerificationRecords/{recordId}',
+    '/networkAuditLogs/{auditId}',
+    '/mentorshipMentorProfiles/{mentorId}',
+    '/mentorshipMenteeProfiles/{menteeId}',
+    '/mentorshipVerificationRecords/{recordId}',
+    '/mentorshipRequests/{requestId}',
+    '/mentorshipRelationships/{relationshipId}',
+    '/mentorshipSessions/{sessionId}',
+    '/mentorshipActionPlans/{planId}',
+    '/mentorshipActionPlans/{planId}/items/{itemId}',
+    '/mentorshipProgrammes/{programmeId}',
+    '/mentorshipProgrammeApplications/{applicationId}',
+    '/mentorshipFeedback/{feedbackId}',
+    '/mentorshipReports/{reportId}',
+    '/mentorshipPrivateNotes/{noteId}',
+    '/mentorshipSharedDocuments/{docId}',
+    '/mentorshipAuditLogs/{auditId}',
+    '/complianceProfiles/{profileId}',
+    '/complianceRequirements/{requirementId}',
+    '/compliancePortals/{portalId}',
+    '/complianceAssessments/{assessmentId}',
+    '/complianceChecklists/{checklistId}',
+    '/complianceChecklists/{checklistId}/items/{itemId}',
+    '/complianceDocuments/{docId}',
+    '/complianceDocuments/{docId}/versions/{versionId}',
+    '/complianceDocuments/{docId}/accessLogs/{accessId}',
+    '/complianceRenewals/{renewalId}',
+    '/complianceFilings/{filingId}',
+    '/complianceDeadlines/{deadlineId}',
+    '/complianceRegulatoryChanges/{changeId}',
+    '/complianceAuditLogs/{auditId}',
   ]) {
     assert.ok(bpPaths.has(requiredPath), `firebase-blueprint.json missing ${requiredPath}`);
   }

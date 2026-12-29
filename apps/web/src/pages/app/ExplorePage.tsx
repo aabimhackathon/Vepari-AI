@@ -108,6 +108,11 @@ export default function ExplorePage() {
         eyebrow="Journey · Explore"
         title="Idea Canvas & Break-Even Explorer"
         subtitle="Validate demand assumptions and calculate exact monthly break-even units before committing capital."
+        actions={
+          <Link to="/app/idea-lab" className="neo-btn-secondary px-3.5 py-2 text-xs font-semibold rounded-[4px]">
+            Open Idea Lab &amp; Validation
+          </Link>
+        }
       />
 
       {error && <div role="alert" className="rounded-[6px] border border-[#9E4C3C]/40 bg-[#B45B4A]/10 px-4 py-3 text-sm text-[#8C3F31] dark:text-[#F0ADA0]">{error}</div>}

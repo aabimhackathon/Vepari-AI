@@ -1,0 +1,151 @@
+rules_version = '2';
+
+// VEPARI AI — Phase 11 Secure Business Document Vault Storage Rules
+// Project: gen-lang-client-0356651259
+// Named Firestore DB: ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0
+//
+// IMPORTANT DEPLOYMENT & COMPILER NOTE:
+// 1. Deploy via `firebase use gen-lang-client-0356651259 && firebase deploy --only storage`
+//    after enabling Firebase Storage in the Firebase Console.
+// 2. AI Studio's deploy_firebase tool deploys firestore.rules only.
+// 3. Cross-service `firestore.get()` / `firestore.exists()` rules below target the
+//    named Firestore database `ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0`.
+//    Because Firebase Storage Rules cross-service named-database support must be
+//    validated by the live Firebase Storage Rules compiler during deployment, confirm
+//    compilation succeeds with `firebase deploy --only storage`. If the live compiler
+//    rejects non-(default) database IDs, retain strict owner-only Storage rules and
+//    route non-owner shared/business-member reads through server-verified authorisation.
+
+service firebase.storage {
+  match /b/{bucket}/o {
+
+    function isVerifiedUser() {
+      return request.auth != null
+        && request.auth.token.email_verified == true;
+    }
+
+    function isAllowedVaultContentType(ct) {
+      return ct in [
+        'application/pdf',
+        'image/png',
+        'image/jpeg',
+        'image/webp',
+        'text/csv',
+        'text/plain',
+        'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+      ];
+    }
+
+    function isSafeVersionFolder(folder) {
+      return folder.matches('^v[0-9]{1,4}$');
+    }
+
+    function isSafeFileName(name) {
+      return name.size() >= 1
+        && name.size() <= 180
+        && !name.matches('.*\\.\\..*')
+        && !name.matches('.*[/\\\\].*')
+        && !name.matches('.*\\.(exe|bat|cmd|sh|ps1|js|mjs|cjs|php|html|htm|svg|jar|dll|vbs|msi)$');
+    }
+
+    function userDocPath(uid) {
+      return /databases/ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0/documents/users/$(uid);
+    }
+
+    function docMetaPath(docId) {
+      return /databases/ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0/documents/complianceDocuments/$(docId);
+    }
+
+    function businessPath(businessId) {
+      return /databases/ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0/documents/businesses/$(businessId);
+    }
+
+    function businessMemberPath(businessId, uid) {
+      return /databases/ai-studio-b637aea3-988f-411e-b160-a758dd7a33a0/documents/businesses/$(businessId)/members/$(uid);
+    }
+
+    // Active non-suspended account check aligned with Firestore canonical user status
+    function isUserActiveInFirestore() {
+      return !firestore.exists(userDocPath(request.auth.uid))
+        || firestore.get(userDocPath(request.auth.uid)).data.accountStatus == 'ACTIVE';
+    }
+
+    // Canonical VEPARI AI business membership check aligned with firestore.rules
+    function isActiveBusinessMemberInFirestore(businessId) {
+      return businessId is string
+        && businessId.size() >= 1
+        && businessId.size() <= 128
+        && firestore.exists(businessPath(businessId))
+        && firestore.get(businessPath(businessId)).data.lifecycleStage != 'PAUSED_CLOSED'
+        && firestore.exists(businessMemberPath(businessId, request.auth.uid))
+        && firestore.get(businessMemberPath(businessId, request.auth.uid)).data.status == 'ACTIVE';
+    }
+
+    // Unified authorisation model:
+    // 1. Verified, active (non-suspended) owner
+    // 2. Explicitly shared recipient in complianceDocuments/{docId}.sharedWithUids
+    // 3. Active member of an operational business when visibility == 'BUSINESS_MEMBERS'
+    function isAuthorisedDocReader(ownerUid, docId) {
+      return isVerifiedUser()
+        && isUserActiveInFirestore()
+        && (
+          request.auth.uid == ownerUid
+          || (
+            firestore.exists(docMetaPath(docId))
+            && (
+              request.auth.uid in firestore.get(docMetaPath(docId)).data.get('sharedWithUids', [])
+              || (
+                firestore.get(docMetaPath(docId)).data.get('visibility', 'PRIVATE') == 'BUSINESS_MEMBERS'
+                && isActiveBusinessMemberInFirestore(
+                  firestore.get(docMetaPath(docId)).data.get('businessId', '')
+                )
+              )
+            )
+          )
+        );
+    }
+
+    function isRetentionCleared(docId) {
+      return !firestore.exists(docMetaPath(docId))
+        || firestore.get(docMetaPath(docId)).data.get('retentionHold', false) == false;
+    }
+
+    // Server-controlled immutable versioned path:
+    // complianceVault/{ownerUid}/{docId}/v{version}/{fileName}
+    match /complianceVault/{ownerUid}/{docId}/{versionFolder}/{fileName} {
+      // Never allow directory enumeration
+      allow list: if false;
+
+      // Private-by-default authorised download/preview read
+      allow get: if isAuthorisedDocReader(ownerUid, docId)
+        && isSafeVersionFolder(versionFolder);
+
+      // Owner-only immutable version creation (max 10 MiB, allowlisted MIME)
+      allow create: if isVerifiedUser()
+        && isUserActiveInFirestore()
+        && request.auth.uid == ownerUid
+        && isSafeVersionFolder(versionFolder)
+        && isSafeFileName(fileName)
+        && request.resource != null
+        && request.resource.size >= 1
+        && request.resource.size <= 10485760
+        && isAllowedVaultContentType(request.resource.contentType);
+
+      // Historical evidence is immutable — never overwrite an existing version object
+      allow update: if false;
+
+      // Retention-aware owner-only deletion (also permits compensating rollback when metadata doc does not exist)
+      allow delete: if isVerifiedUser()
+        && isUserActiveInFirestore()
+        && request.auth.uid == ownerUid
+        && isSafeVersionFolder(versionFolder)
+        && isRetentionCleared(docId);
+    }
+
+    // Global default-deny catch-all
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

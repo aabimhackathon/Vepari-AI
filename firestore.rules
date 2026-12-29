@@ -1541,5 +1541,1717 @@ service cloud.firestore {
         );
       allow delete: if false;
     }
+
+    // 15. Phase 09 Network Pillar — Durable, Verified-User, Block-Enforced Networking
+    function networkPairHash(a, b) {
+      return hashing.sha256(a + ':' + b).toHexString().lower()[0:40];
+    }
+
+    function networkSortedPairHash(a, b) {
+      return a < b ? networkPairHash(a, b) : networkPairHash(b, a);
+    }
+
+    function isNetworkBlocked(uidA, uidB) {
+      return exists(/databases/$(database)/documents/networkBlocks/$('blk_' + networkPairHash(uidA, uidB)))
+        || exists(/databases/$(database)/documents/networkBlocks/$('blk_' + networkPairHash(uidB, uidA)));
+    }
+
+    function isValidNetworkStringList(val, maxItems) {
+      return val is list
+        && val.size() <= maxItems
+        && (val.size() == 0 || (val[0] is string && val[0].size() >= 1 && val[0].size() <= 120));
+    }
+
+    function isValidNetworkCountryCode(val) {
+      return val is string && val.size() == 2 && val.matches('^[A-Z]{2}$');
+    }
+
+    function isValidNetworkVisibility(val) {
+      return val is string && val in ['PUBLIC', 'CONNECTIONS_ONLY', 'PRIVATE'];
+    }
+
+    function isValidNetworkVerificationStatus(val) {
+      return val is string && val in ['UNVERIFIED', 'SELF_DECLARED', 'PENDING', 'VERIFIED', 'REJECTED'];
+    }
+
+    function isValidNetworkIndividualProfile(data, userId) {
+      return data.keys().hasAll([
+          'profileId', 'userId', 'fullName', 'professionalDesignation', 'professionalSummary',
+          'countryCode', 'jurisdiction', 'cityOrRegion', 'languages', 'skills',
+          'industryExpertise', 'networkingObjectives', 'visibility', 'verificationStatus',
+          'allowDirectMessages', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'profileId', 'userId', 'fullName', 'professionalDesignation', 'professionalSummary',
+          'countryCode', 'jurisdiction', 'cityOrRegion', 'languages', 'skills',
+          'industryExpertise', 'networkingObjectives', 'visibility', 'verificationStatus',
+          'allowDirectMessages', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.profileId)
+        && data.profileId == userId
+        && isValidId(data.userId)
+        && data.userId == userId
+        && data.fullName is string && data.fullName.size() >= 2 && data.fullName.size() <= 120
+        && data.professionalDesignation is string && data.professionalDesignation.size() >= 2 && data.professionalDesignation.size() <= 140
+        && data.professionalSummary is string && data.professionalSummary.size() >= 5 && data.professionalSummary.size() <= 1000
+        && isValidNetworkCountryCode(data.countryCode)
+        && data.jurisdiction is string && data.jurisdiction.size() >= 1 && data.jurisdiction.size() <= 100
+        && data.cityOrRegion is string && data.cityOrRegion.size() >= 1 && data.cityOrRegion.size() <= 120
+        && isValidNetworkStringList(data.languages, 12)
+        && isValidNetworkStringList(data.skills, 20)
+        && isValidNetworkStringList(data.industryExpertise, 15)
+        && isValidNetworkStringList(data.networkingObjectives, 12)
+        && isValidNetworkVisibility(data.visibility)
+        && isValidNetworkVerificationStatus(data.verificationStatus)
+        && data.allowDirectMessages is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkBusinessProfile(data, businessId) {
+      return data.keys().hasAll([
+          'businessId', 'ownerUserId', 'businessName', 'description', 'industry',
+          'businessActivities', 'countryCode', 'jurisdiction', 'enterpriseSize',
+          'businessStage', 'partnershipInterests', 'buyerRequirements',
+          'supplierRequirements', 'visibility', 'verificationStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'businessId', 'ownerUserId', 'businessName', 'description', 'industry',
+          'taxonomyNodeId', 'businessActivities', 'countryCode', 'jurisdiction',
+          'enterpriseSize', 'businessStage', 'websiteUrl', 'partnershipInterests',
+          'buyerRequirements', 'supplierRequirements', 'visibility', 'verificationStatus',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.businessId)
+        && data.businessId == businessId
+        && isValidId(data.ownerUserId)
+        && data.businessName is string && data.businessName.size() >= 2 && data.businessName.size() <= 160
+        && data.description is string && data.description.size() >= 5 && data.description.size() <= 1000
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 140
+        && (!('taxonomyNodeId' in data) || (data.taxonomyNodeId is string && data.taxonomyNodeId.size() <= 128))
+        && isValidNetworkStringList(data.businessActivities, 15)
+        && isValidNetworkCountryCode(data.countryCode)
+        && data.jurisdiction is string && data.jurisdiction.size() >= 1 && data.jurisdiction.size() <= 100
+        && data.enterpriseSize in ['MICRO', 'SMALL', 'MEDIUM', 'LARGE', 'STARTUP']
+        && data.businessStage is string && data.businessStage.size() >= 2 && data.businessStage.size() <= 60
+        && (!('websiteUrl' in data) || data.websiteUrl == '' || isValidHttpsUrl(data.websiteUrl))
+        && isValidNetworkStringList(data.partnershipInterests, 15)
+        && isValidNetworkStringList(data.buyerRequirements, 15)
+        && isValidNetworkStringList(data.supplierRequirements, 15)
+        && isValidNetworkVisibility(data.visibility)
+        && isValidNetworkVerificationStatus(data.verificationStatus)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkConnectionRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'participantUids', 'senderUserId', 'recipientUserId',
+          'status', 'personalMessage', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'participantUids', 'senderUserId', 'recipientUserId',
+          'blockedByUserId', 'status', 'personalMessage', 'history', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.requestId)
+        && data.requestId == requestId
+        && data.participantUids is list && data.participantUids.size() == 2
+        && data.participantUids[0] is string && data.participantUids[1] is string
+        && isValidId(data.senderUserId)
+        && isValidId(data.recipientUserId)
+        && data.senderUserId != data.recipientUserId
+        && data.senderUserId in data.participantUids
+        && data.recipientUserId in data.participantUids
+        && data.requestId == 'req_' + networkSortedPairHash(data.senderUserId, data.recipientUserId)
+        && (!('blockedByUserId' in data) || (isValidId(data.blockedByUserId) && data.blockedByUserId in data.participantUids))
+        && data.status in ['DISCOVERED', 'REQUESTED', 'PENDING', 'ACCEPTED', 'DECLINED', 'WITHDRAWN', 'REMOVED', 'BLOCKED']
+        && data.personalMessage is string && data.personalMessage.size() <= 500
+        && data.history is list && data.history.size() <= 30
+        && (data.history.size() == 0 || data.history[0] is map)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkBlock(data, blockId) {
+      return data.keys().hasAll(['blockId', 'blockerUid', 'blockedUid', 'reason', 'createdAt'])
+        && data.keys().hasOnly(['blockId', 'blockerUid', 'blockedUid', 'reason', 'createdAt'])
+        && isValidId(data.blockId)
+        && data.blockId == blockId
+        && isValidId(data.blockerUid)
+        && isValidId(data.blockedUid)
+        && data.blockerUid != data.blockedUid
+        && data.blockId == 'blk_' + networkPairHash(data.blockerUid, data.blockedUid)
+        && data.reason is string && data.reason.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    function isValidNetworkRelationshipNote(data, noteId) {
+      return data.keys().hasAll(['noteId', 'ownerUserId', 'targetUserId', 'groupCategory', 'privateNotes', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['noteId', 'ownerUserId', 'targetUserId', 'groupCategory', 'privateNotes', 'followUpDate', 'createdAt', 'updatedAt'])
+        && isValidId(data.noteId)
+        && data.noteId == noteId
+        && isValidId(data.ownerUserId)
+        && isValidId(data.targetUserId)
+        && data.groupCategory in ['SUPPLIERS', 'BUYERS', 'CUSTOMERS', 'PARTNERS', 'PEERS', 'PROFESSIONALS', 'INVESTORS', 'OTHER']
+        && data.privateNotes is string && data.privateNotes.size() >= 1 && data.privateNotes.size() <= 1000
+        && (!('followUpDate' in data) || isValidDateString(data.followUpDate))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkConversation(data, conversationId) {
+      return data.keys().hasAll(['conversationId', 'participantUids', 'connectionRequestId', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['conversationId', 'participantUids', 'connectionRequestId', 'lastMessagePreview', 'lastMessageAt', 'createdAt', 'updatedAt'])
+        && isValidId(data.conversationId)
+        && data.conversationId == conversationId
+        && data.participantUids is list && data.participantUids.size() == 2
+        && isValidId(data.participantUids[0]) && isValidId(data.participantUids[1])
+        && data.participantUids[0] != data.participantUids[1]
+        && data.conversationId == 'conv_' + networkSortedPairHash(data.participantUids[0], data.participantUids[1])
+        && isValidId(data.connectionRequestId)
+        && data.connectionRequestId == 'req_' + networkSortedPairHash(data.participantUids[0], data.participantUids[1])
+        && (!('lastMessagePreview' in data) || (data.lastMessagePreview is string && data.lastMessagePreview.size() <= 160))
+        && (!('lastMessageAt' in data) || data.lastMessageAt is timestamp)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkMessage(data, conversationId, messageId) {
+      return data.keys().hasAll(['messageId', 'conversationId', 'senderUserId', 'recipientUserId', 'messageText', 'sentAt', 'read'])
+        && data.keys().hasOnly(['messageId', 'conversationId', 'senderUserId', 'recipientUserId', 'messageText', 'sentAt', 'read', 'readAt'])
+        && isValidId(data.messageId)
+        && data.messageId == messageId
+        && isValidId(data.conversationId)
+        && data.conversationId == conversationId
+        && isValidId(data.senderUserId)
+        && isValidId(data.recipientUserId)
+        && data.senderUserId != data.recipientUserId
+        && data.messageText is string && data.messageText.size() >= 1 && data.messageText.size() <= 1000
+        && data.sentAt is timestamp
+        && data.read is bool
+        && (!('readAt' in data) || data.readAt is timestamp);
+    }
+
+    function isValidNetworkTradeListing(data, listingId) {
+      return data.keys().hasAll([
+          'listingId', 'publisherUserId', 'listingType', 'title', 'description',
+          'industry', 'countryCode', 'quantityDetails', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'listingId', 'publisherUserId', 'listingType', 'title', 'description',
+          'industry', 'taxonomyNodeId', 'countryCode', 'quantityDetails', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.listingId)
+        && data.listingId == listingId
+        && isValidId(data.publisherUserId)
+        && data.listingType in ['OFFERING_SUPPLY', 'SEEKING_SUPPLY', 'OFFERING_BUYER', 'SEEKING_BUYER']
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 140
+        && (!('taxonomyNodeId' in data) || (data.taxonomyNodeId is string && data.taxonomyNodeId.size() <= 128))
+        && isValidNetworkCountryCode(data.countryCode)
+        && data.quantityDetails is string && data.quantityDetails.size() >= 1 && data.quantityDetails.size() <= 200
+        && data.status in ['ACTIVE', 'CLOSED', 'EXPIRED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkCollaboration(data, opportunityId) {
+      return data.keys().hasAll([
+          'opportunityId', 'ownerUserId', 'title', 'description', 'category',
+          'countryCode', 'industry', 'requiredCapabilities', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'opportunityId', 'ownerUserId', 'title', 'description', 'category',
+          'countryCode', 'industry', 'taxonomyNodeId', 'requiredCapabilities', 'status',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.opportunityId)
+        && data.opportunityId == opportunityId
+        && isValidId(data.ownerUserId)
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 1000
+        && data.category in ['CO_FOUNDER', 'PARTNER', 'SUPPLIER', 'BUYER', 'DISTRIBUTOR', 'MANUFACTURER', 'RESEARCH_COLLAB']
+        && isValidNetworkCountryCode(data.countryCode)
+        && data.industry is string && data.industry.size() >= 2 && data.industry.size() <= 140
+        && (!('taxonomyNodeId' in data) || (data.taxonomyNodeId is string && data.taxonomyNodeId.size() <= 128))
+        && isValidNetworkStringList(data.requiredCapabilities, 15)
+        && data.status in ['ACTIVE', 'FULFILLED', 'CLOSED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkReport(data, reportId) {
+      return data.keys().hasAll(['reportId', 'reporterUid', 'targetType', 'targetId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['reportId', 'reporterUid', 'targetType', 'targetId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.reportId)
+        && data.reportId == reportId
+        && isValidId(data.reporterUid)
+        && data.targetType in ['USER', 'MESSAGE', 'LISTING', 'COLLABORATION', 'EVENT', 'ORGANISATION']
+        && data.targetId is string && data.targetId.size() >= 1 && data.targetId.size() <= 128
+        && data.reason in ['SPAM', 'IMPERSONATION', 'HARASSMENT', 'FRAUD', 'INACCURATE_INFO', 'OTHER']
+        && data.details is string && data.details.size() >= 5 && data.details.size() <= 1000
+        && data.status in ['OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkVerificationRecord(data, recordId) {
+      return data.keys().hasAll(['recordId', 'applicantUid', 'entityType', 'entityId', 'evidenceSummary', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['recordId', 'applicantUid', 'entityType', 'entityId', 'evidenceSummary', 'officialWebsiteUrl', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.recordId)
+        && data.recordId == recordId
+        && isValidId(data.applicantUid)
+        && data.entityType in ['INDIVIDUAL', 'BUSINESS', 'ORGANISATION']
+        && isValidId(data.entityId)
+        && data.evidenceSummary is string && data.evidenceSummary.size() >= 10 && data.evidenceSummary.size() <= 1000
+        && (!('officialWebsiteUrl' in data) || data.officialWebsiteUrl == '' || isValidHttpsUrl(data.officialWebsiteUrl))
+        && data.status in ['PENDING', 'VERIFIED', 'REJECTED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidNetworkAuditLog(data, auditId) {
+      return data.keys().hasAll(['auditId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['auditId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && isValidId(data.auditId)
+        && data.auditId == auditId
+        && isValidId(data.actorUid)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 64
+        && data.entityId is string && data.entityId.size() >= 1 && data.entityId.size() <= 128
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    match /networkIndividualProfiles/{userId} {
+      allow get: if isValidId(userId) && (
+          existing().visibility == 'PUBLIC'
+          || (isVerifiedUser() && userId == request.auth.uid)
+          || (isVerifiedUser()
+            && existing().visibility == 'CONNECTIONS_ONLY'
+            && exists(/databases/$(database)/documents/networkConnectionRequests/$('req_' + networkSortedPairHash(request.auth.uid, userId)))
+            && get(/databases/$(database)/documents/networkConnectionRequests/$('req_' + networkSortedPairHash(request.auth.uid, userId))).data.status == 'ACCEPTED')
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        );
+      allow list: if existing().visibility == 'PUBLIC'
+        || (isVerifiedUser() && existing().userId == request.auth.uid)
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(userId)
+        && isVerifiedUser()
+        && userId == request.auth.uid
+        && isValidNetworkIndividualProfile(incoming(), userId)
+        && incoming().verificationStatus in ['UNVERIFIED', 'SELF_DECLARED']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedUser()
+        && isValidNetworkIndividualProfile(incoming(), userId)
+        && incoming().updatedAt == request.time
+        && incoming().createdAt == existing().createdAt
+        && incoming().userId == existing().userId
+        && incoming().profileId == existing().profileId
+        && ((userId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'fullName', 'professionalDesignation', 'professionalSummary', 'countryCode',
+              'jurisdiction', 'cityOrRegion', 'languages', 'skills', 'industryExpertise',
+              'networkingObjectives', 'visibility', 'allowDirectMessages', 'updatedAt'
+            ])
+            && incoming().verificationStatus == existing().verificationStatus)
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(userId)
+        && ((isVerifiedUser() && userId == request.auth.uid)
+          || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkBusinessProfiles/{businessId} {
+      allow get, list: if existing().visibility == 'PUBLIC'
+        || (isVerifiedUser() && existing().ownerUserId == request.auth.uid)
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(businessId)
+        && isVerifiedUser()
+        && isValidNetworkBusinessProfile(incoming(), businessId)
+        && incoming().ownerUserId == request.auth.uid
+        && incoming().verificationStatus in ['UNVERIFIED', 'SELF_DECLARED']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(businessId)
+        && isVerifiedUser()
+        && isValidNetworkBusinessProfile(incoming(), businessId)
+        && incoming().updatedAt == request.time
+        && incoming().createdAt == existing().createdAt
+        && incoming().ownerUserId == existing().ownerUserId
+        && incoming().businessId == existing().businessId
+        && ((existing().ownerUserId == request.auth.uid
+            && incoming().diff(existing()).affectedKeys().hasOnly([
+              'businessName', 'description', 'industry', 'taxonomyNodeId',
+              'businessActivities', 'countryCode', 'jurisdiction', 'enterpriseSize',
+              'businessStage', 'websiteUrl', 'partnershipInterests', 'buyerRequirements',
+              'supplierRequirements', 'visibility', 'updatedAt'
+            ])
+            && incoming().verificationStatus == existing().verificationStatus)
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(businessId)
+        && ((isVerifiedUser() && existing().ownerUserId == request.auth.uid)
+          || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkConnectionRequests/{requestId} {
+      allow get, list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN']));
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidNetworkConnectionRequest(incoming(), requestId)
+        && incoming().senderUserId == request.auth.uid
+        && !isNetworkBlocked(incoming().senderUserId, incoming().recipientUserId)
+        && incoming().status in ['REQUESTED', 'PENDING']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().participantUids
+        && isValidNetworkConnectionRequest(incoming(), requestId)
+        && incoming().requestId == existing().requestId
+        && incoming().participantUids == existing().participantUids
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'senderUserId', 'recipientUserId', 'blockedByUserId', 'status', 'personalMessage', 'history', 'updatedAt'
+        ])
+        && incoming().updatedAt == request.time
+        && (
+          // Recipient accepts or declines a pending/requested invitation (not blocked)
+          (existing().status in ['REQUESTED', 'PENDING']
+            && existing().recipientUserId == request.auth.uid
+            && !isNetworkBlocked(existing().senderUserId, existing().recipientUserId)
+            && incoming().status in ['ACCEPTED', 'DECLINED']
+            && incoming().senderUserId == existing().senderUserId
+            && incoming().recipientUserId == existing().recipientUserId)
+          // Sender withdraws a pending/requested invitation
+          || (existing().status in ['REQUESTED', 'PENDING']
+            && existing().senderUserId == request.auth.uid
+            && incoming().status == 'WITHDRAWN'
+            && incoming().senderUserId == existing().senderUserId
+            && incoming().recipientUserId == existing().recipientUserId)
+          // Either participant removes an accepted connection
+          || (existing().status == 'ACCEPTED'
+            && incoming().status == 'REMOVED'
+            && incoming().senderUserId == existing().senderUserId
+            && incoming().recipientUserId == existing().recipientUserId)
+          // Either participant re-requests after declined/withdrawn/removed (if not blocked)
+          || (existing().status in ['DECLINED', 'WITHDRAWN', 'REMOVED', 'DISCOVERED']
+            && !isNetworkBlocked(existing().senderUserId, existing().recipientUserId)
+            && incoming().senderUserId == request.auth.uid
+            && incoming().status in ['REQUESTED', 'PENDING'])
+          // Either participant blocks the other
+          || (incoming().status == 'BLOCKED'
+            && incoming().blockedByUserId == request.auth.uid)
+          // Only blocker can unblock back to REMOVED
+          || (existing().status == 'BLOCKED'
+            && existing().blockedByUserId == request.auth.uid
+            && incoming().status == 'REMOVED')
+        );
+      allow delete: if false;
+    }
+
+    match /networkBlocks/{blockId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().blockerUid == request.auth.uid
+          || existing().blockedUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN']));
+      allow create: if isValidId(blockId)
+        && isVerifiedUser()
+        && isValidNetworkBlock(incoming(), blockId)
+        && incoming().blockerUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(blockId)
+        && isVerifiedUser()
+        && (existing().blockerUid == request.auth.uid || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkRelationshipNotes/{noteId} {
+      allow get, list: if isVerifiedUser() && existing().ownerUserId == request.auth.uid;
+      allow create: if isValidId(noteId)
+        && isVerifiedUser()
+        && isValidNetworkRelationshipNote(incoming(), noteId)
+        && incoming().ownerUserId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(noteId)
+        && isVerifiedUser()
+        && existing().ownerUserId == request.auth.uid
+        && isValidNetworkRelationshipNote(incoming(), noteId)
+        && incoming().noteId == existing().noteId
+        && incoming().ownerUserId == existing().ownerUserId
+        && incoming().targetUserId == existing().targetUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['groupCategory', 'privateNotes', 'followUpDate', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if isValidId(noteId)
+        && isVerifiedUser()
+        && existing().ownerUserId == request.auth.uid;
+    }
+
+    match /networkConversations/{conversationId} {
+      allow get, list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN']));
+      allow create: if isValidId(conversationId)
+        && isVerifiedUser()
+        && isValidNetworkConversation(incoming(), conversationId)
+        && request.auth.uid in incoming().participantUids
+        && !isNetworkBlocked(incoming().participantUids[0], incoming().participantUids[1])
+        && exists(/databases/$(database)/documents/networkConnectionRequests/$(incoming().connectionRequestId))
+        && get(/databases/$(database)/documents/networkConnectionRequests/$(incoming().connectionRequestId)).data.status == 'ACCEPTED'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(conversationId)
+        && isVerifiedUser()
+        && request.auth.uid in existing().participantUids
+        && isValidNetworkConversation(incoming(), conversationId)
+        && incoming().conversationId == existing().conversationId
+        && incoming().participantUids == existing().participantUids
+        && incoming().connectionRequestId == existing().connectionRequestId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['lastMessagePreview', 'lastMessageAt', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow get, list: if isVerifiedUser()
+          && exists(/databases/$(database)/documents/networkConversations/$(conversationId))
+          && (request.auth.uid in get(/databases/$(database)/documents/networkConversations/$(conversationId)).data.participantUids
+            || isAdminRole(['SUPER_ADMIN']));
+        allow create: if isValidId(conversationId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/networkConversations/$(conversationId))
+          && request.auth.uid in get(/databases/$(database)/documents/networkConversations/$(conversationId)).data.participantUids
+          && isValidNetworkMessage(incoming(), conversationId, messageId)
+          && incoming().senderUserId == request.auth.uid
+          && incoming().recipientUserId in get(/databases/$(database)/documents/networkConversations/$(conversationId)).data.participantUids
+          && incoming().read == false
+          && !('readAt' in incoming())
+          && incoming().sentAt == request.time
+          && !isNetworkBlocked(incoming().senderUserId, incoming().recipientUserId)
+          && exists(/databases/$(database)/documents/networkConnectionRequests/$(get(/databases/$(database)/documents/networkConversations/$(conversationId)).data.connectionRequestId))
+          && get(/databases/$(database)/documents/networkConnectionRequests/$(get(/databases/$(database)/documents/networkConversations/$(conversationId)).data.connectionRequestId)).data.status == 'ACCEPTED';
+        allow update: if isValidId(conversationId)
+          && isValidId(messageId)
+          && isVerifiedUser()
+          && exists(/databases/$(database)/documents/networkConversations/$(conversationId))
+          && existing().recipientUserId == request.auth.uid
+          && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'readAt'])
+          && incoming().read == true
+          && incoming().readAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    match /networkTradeListings/{listingId} {
+      allow get, list: if existing().status == 'ACTIVE'
+        || (isVerifiedUser() && existing().publisherUserId == request.auth.uid)
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(listingId)
+        && isVerifiedUser()
+        && isValidNetworkTradeListing(incoming(), listingId)
+        && incoming().publisherUserId == request.auth.uid
+        && incoming().status == 'ACTIVE'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(listingId)
+        && isVerifiedUser()
+        && isValidNetworkTradeListing(incoming(), listingId)
+        && incoming().listingId == existing().listingId
+        && incoming().publisherUserId == existing().publisherUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'listingType', 'title', 'description', 'industry', 'taxonomyNodeId',
+          'countryCode', 'quantityDetails', 'status', 'updatedAt'
+        ])
+        && incoming().updatedAt == request.time
+        && (existing().publisherUserId == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(listingId)
+        && ((isVerifiedUser() && existing().publisherUserId == request.auth.uid)
+          || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkCollaborations/{opportunityId} {
+      allow get, list: if existing().status == 'ACTIVE'
+        || (isVerifiedUser() && existing().ownerUserId == request.auth.uid)
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(opportunityId)
+        && isVerifiedUser()
+        && isValidNetworkCollaboration(incoming(), opportunityId)
+        && incoming().ownerUserId == request.auth.uid
+        && incoming().status == 'ACTIVE'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(opportunityId)
+        && isVerifiedUser()
+        && isValidNetworkCollaboration(incoming(), opportunityId)
+        && incoming().opportunityId == existing().opportunityId
+        && incoming().ownerUserId == existing().ownerUserId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'title', 'description', 'category', 'countryCode', 'industry',
+          'taxonomyNodeId', 'requiredCapabilities', 'status', 'updatedAt'
+        ])
+        && incoming().updatedAt == request.time
+        && (existing().ownerUserId == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow delete: if isValidId(opportunityId)
+        && ((isVerifiedUser() && existing().ownerUserId == request.auth.uid)
+          || isAdminRole(['SUPER_ADMIN']));
+    }
+
+    match /networkReports/{reportId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().reporterUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidNetworkReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'OPEN'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidNetworkReport(incoming(), reportId)
+        && incoming().reportId == existing().reportId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().targetType == existing().targetType
+        && incoming().targetId == existing().targetId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /networkVerificationRecords/{recordId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().applicantUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(recordId)
+        && isVerifiedUser()
+        && isValidNetworkVerificationRecord(incoming(), recordId)
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'PENDING'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recordId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidNetworkVerificationRecord(incoming(), recordId)
+        && incoming().recordId == existing().recordId
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().entityType == existing().entityType
+        && incoming().entityId == existing().entityId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /networkAuditLogs/{auditId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().actorUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(auditId)
+        && isVerifiedUser()
+        && isValidNetworkAuditLog(incoming(), auditId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // PHASE 10: MENTORSHIP PILLAR
+    // -------------------------------------------------------------------------
+
+    function isValidMentorshipStringList(val, maxItems) {
+      return val is list
+        && val.size() <= maxItems
+        && (val.size() == 0 || (val[0] is string && val[0].size() >= 1 && val[0].size() <= 140));
+    }
+
+    function isValidMentorshipPair(val) {
+      return val is list
+        && val.size() == 2
+        && isValidId(val[0])
+        && isValidId(val[1])
+        && val[0] != val[1];
+    }
+
+    function isMentorshipVerificationStatus(val) {
+      return val is string && val in [
+        'UNVERIFIED', 'SUBMITTED', 'UNDER_REVIEW', 'VERIFIED',
+        'PARTIALLY_VERIFIED', 'REJECTED', 'EXPIRED', 'REVOKED'
+      ];
+    }
+
+    function isMentorshipRequestStatus(val) {
+      return val is string && val in [
+        'DRAFT', 'SUBMITTED', 'PENDING_REVIEW', 'SENT_TO_MENTOR',
+        'ACCEPTED', 'DECLINED', 'WITHDRAWN', 'ACTIVE', 'PAUSED',
+        'COMPLETED', 'CANCELLED', 'TERMINATED', 'EXPIRED'
+      ];
+    }
+
+    function isMentorshipPaymentStatus(val) {
+      return val is string && val in [
+        'NOT_REQUIRED', 'PENDING', 'PAID', 'FAILED', 'REFUNDED', 'REQUIRES_PROVIDER'
+      ];
+    }
+
+    function isValidMentorshipMentorProfile(data, mentorId) {
+      return data.keys().hasAll([
+          'mentorId', 'userId', 'displayName', 'headline', 'bio',
+          'mentorCategories', 'expertiseAreas', 'industries', 'languages',
+          'countryCode', 'jurisdiction', 'timezone', 'yearsExperience',
+          'mentorshipFormats', 'pricingModel', 'currencyCode', 'sessionFeeMinor',
+          'acceptingMentees', 'visibility', 'verificationStatus', 'trustFlags',
+          'completedSessionsCount', 'feedbackCount', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'mentorId', 'userId', 'displayName', 'headline', 'bio',
+          'mentorCategories', 'expertiseAreas', 'industries', 'taxonomyNodeIds',
+          'languages', 'countryCode', 'jurisdiction', 'cityOrRegion', 'timezone',
+          'yearsExperience', 'mentorshipFormats', 'availabilityWindows',
+          'pricingModel', 'currencyCode', 'sessionFeeMinor', 'acceptingMentees',
+          'visibility', 'verificationStatus', 'trustFlags',
+          'privateContactEmail', 'privateContactPhone', 'privateLinkedInUrl',
+          'completedSessionsCount', 'feedbackCount', 'averageRating',
+          'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.mentorId) && data.mentorId == mentorId
+        && isValidId(data.userId) && data.userId == mentorId
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.headline is string && data.headline.size() >= 4 && data.headline.size() <= 160
+        && data.bio is string && data.bio.size() >= 10 && data.bio.size() <= 1500
+        && isValidMentorshipStringList(data.mentorCategories, 6)
+        && isValidMentorshipStringList(data.expertiseAreas, 15)
+        && isValidMentorshipStringList(data.industries, 12)
+        && isValidMentorshipStringList(data.languages, 12)
+        && isValidNetworkCountryCode(data.countryCode)
+        && data.jurisdiction is string && data.jurisdiction.size() >= 1 && data.jurisdiction.size() <= 100
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.yearsExperience is int && data.yearsExperience >= 0 && data.yearsExperience <= 70
+        && isValidMentorshipStringList(data.mentorshipFormats, 6)
+        && data.pricingModel in ['FREE', 'PRO_BONO', 'PAID_SESSION', 'PAID_PACKAGE', 'INSTITUTIONAL']
+        && data.currencyCode is string && data.currencyCode.matches('^[A-Z]{3}$')
+        && data.sessionFeeMinor is int && data.sessionFeeMinor >= 0
+        && data.acceptingMentees is bool
+        && data.visibility in ['PUBLIC', 'REGISTERED_ONLY', 'PRIVATE']
+        && isMentorshipVerificationStatus(data.verificationStatus)
+        && data.trustFlags is map
+        && data.completedSessionsCount is int && data.completedSessionsCount >= 0
+        && data.feedbackCount is int && data.feedbackCount >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipMenteeProfile(data, menteeId) {
+      return data.keys().hasAll([
+          'menteeId', 'userId', 'displayName', 'businessStage', 'hasRegisteredBusiness',
+          'sectors', 'goals', 'challenges', 'preferredExpertise', 'preferredFormats',
+          'languages', 'countryCode', 'jurisdiction', 'timezone',
+          'budgetCurrencyCode', 'maxBudgetMinor', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'menteeId', 'userId', 'displayName', 'businessStage', 'hasRegisteredBusiness',
+          'businessName', 'sectors', 'taxonomyNodeIds', 'goals', 'challenges',
+          'preferredExpertise', 'preferredFormats', 'languages', 'countryCode',
+          'jurisdiction', 'timezone', 'budgetCurrencyCode', 'maxBudgetMinor',
+          'edpProgrammeRef', 'visibility', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.menteeId) && data.menteeId == menteeId
+        && isValidId(data.userId) && data.userId == menteeId
+        && data.displayName is string && data.displayName.size() >= 2 && data.displayName.size() <= 120
+        && data.businessStage in ['EXPLORING', 'IDEA', 'PRE_LAUNCH', 'EARLY_STAGE', 'GROWTH', 'ESTABLISHED', 'PIVOTING']
+        && data.hasRegisteredBusiness is bool
+        && isValidMentorshipStringList(data.sectors, 10)
+        && isValidMentorshipStringList(data.goals, 10)
+        && isValidMentorshipStringList(data.challenges, 10)
+        && isValidMentorshipStringList(data.preferredExpertise, 12)
+        && isValidMentorshipStringList(data.preferredFormats, 6)
+        && isValidMentorshipStringList(data.languages, 12)
+        && isValidNetworkCountryCode(data.countryCode)
+        && data.jurisdiction is string && data.jurisdiction.size() >= 1 && data.jurisdiction.size() <= 100
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.budgetCurrencyCode is string && data.budgetCurrencyCode.matches('^[A-Z]{3}$')
+        && data.maxBudgetMinor is int && data.maxBudgetMinor >= 0
+        && data.visibility in ['PRIVATE', 'MENTORS_ONLY']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipVerificationRecord(data, recordId) {
+      return data.keys().hasAll([
+          'recordId', 'mentorId', 'applicantUid', 'requestedDimensions',
+          'evidenceSummary', 'evidenceUrls', 'status', 'history', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'recordId', 'mentorId', 'applicantUid', 'requestedDimensions',
+          'evidenceSummary', 'evidenceUrls', 'status', 'reviewerUid',
+          'reviewNotes', 'expiresAt', 'history', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.recordId) && data.recordId == recordId
+        && isValidId(data.mentorId)
+        && isValidId(data.applicantUid)
+        && isValidMentorshipStringList(data.requestedDimensions, 6)
+        && data.evidenceSummary is string && data.evidenceSummary.size() >= 5 && data.evidenceSummary.size() <= 1000
+        && isValidMentorshipStringList(data.evidenceUrls, 5)
+        && isMentorshipVerificationStatus(data.status)
+        && data.history is list && data.history.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipRequest(data, requestId) {
+      return data.keys().hasAll([
+          'requestId', 'participantUids', 'menteeUid', 'mentorUid', 'objective',
+          'message', 'preferredFormat', 'preferredLanguages', 'status',
+          'paymentStatus', 'quotedCurrencyCode', 'quotedFeeMinor',
+          'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'requestId', 'participantUids', 'menteeUid', 'mentorUid', 'objective',
+          'message', 'preferredFormat', 'preferredLanguages', 'status',
+          'paymentStatus', 'quotedCurrencyCode', 'quotedFeeMinor',
+          'relationshipId', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.requestId) && data.requestId == requestId
+        && isValidMentorshipPair(data.participantUids)
+        && isValidId(data.menteeUid) && isValidId(data.mentorUid)
+        && data.menteeUid != data.mentorUid
+        && data.menteeUid in data.participantUids
+        && data.mentorUid in data.participantUids
+        && data.objective is string && data.objective.size() >= 5 && data.objective.size() <= 400
+        && data.message is string && data.message.size() >= 5 && data.message.size() <= 1500
+        && data.preferredFormat is string && data.preferredFormat.size() >= 2 && data.preferredFormat.size() <= 40
+        && isValidMentorshipStringList(data.preferredLanguages, 6)
+        && isMentorshipRequestStatus(data.status)
+        && isMentorshipPaymentStatus(data.paymentStatus)
+        && data.quotedCurrencyCode is string && data.quotedCurrencyCode.matches('^[A-Z]{3}$')
+        && data.quotedFeeMinor is int && data.quotedFeeMinor >= 0
+        && data.statusHistory is list && data.statusHistory.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipRelationship(data, relationshipId) {
+      return data.keys().hasAll([
+          'relationshipId', 'requestId', 'participantUids', 'menteeUid', 'mentorUid',
+          'objective', 'status', 'paymentStatus', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'relationshipId', 'requestId', 'participantUids', 'menteeUid', 'mentorUid',
+          'objective', 'status', 'programmeId', 'paymentStatus', 'statusHistory', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.relationshipId) && data.relationshipId == relationshipId
+        && isValidId(data.requestId)
+        && isValidMentorshipPair(data.participantUids)
+        && data.menteeUid != data.mentorUid
+        && data.menteeUid in data.participantUids
+        && data.mentorUid in data.participantUids
+        && data.objective is string && data.objective.size() >= 5 && data.objective.size() <= 400
+        && data.status in ['ACTIVE', 'PAUSED', 'COMPLETED', 'TERMINATED']
+        && isMentorshipPaymentStatus(data.paymentStatus)
+        && data.statusHistory is list && data.statusHistory.size() <= 50
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipSession(data, sessionId) {
+      return data.keys().hasAll([
+          'sessionId', 'relationshipId', 'participantUids', 'mentorUid', 'menteeUid',
+          'proposedByUid', 'title', 'scheduledStartIso', 'durationMinutes', 'timezone',
+          'format', 'providerStatus', 'status', 'attendanceMentor', 'attendanceMentee',
+          'paymentStatus', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'sessionId', 'relationshipId', 'participantUids', 'mentorUid', 'menteeUid',
+          'proposedByUid', 'title', 'agenda', 'scheduledStartIso', 'durationMinutes', 'timezone',
+          'format', 'meetingLink', 'providerStatus', 'status', 'attendanceMentor', 'attendanceMentee',
+          'paymentStatus', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.sessionId) && data.sessionId == sessionId
+        && isValidId(data.relationshipId)
+        && isValidMentorshipPair(data.participantUids)
+        && data.mentorUid in data.participantUids
+        && data.menteeUid in data.participantUids
+        && data.proposedByUid in data.participantUids
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.scheduledStartIso is string && data.scheduledStartIso.size() >= 10 && data.scheduledStartIso.size() <= 40
+        && data.durationMinutes is int && data.durationMinutes >= 15 && data.durationMinutes <= 240
+        && data.timezone is string && data.timezone.size() >= 1 && data.timezone.size() <= 80
+        && data.format is string && data.format.size() >= 2 && data.format.size() <= 40
+        && data.providerStatus in ['MANUAL_LINK', 'REQUIRES_CREDENTIALS']
+        && data.status in ['PROPOSED', 'PENDING_CONFIRMATION', 'CONFIRMED', 'RESCHEDULE_REQUESTED', 'CANCELLED', 'COMPLETED', 'MISSED']
+        && data.attendanceMentor in ['UNKNOWN', 'ATTENDED', 'NO_SHOW']
+        && data.attendanceMentee in ['UNKNOWN', 'ATTENDED', 'NO_SHOW']
+        && isMentorshipPaymentStatus(data.paymentStatus)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipActionPlan(data, planId) {
+      return data.keys().hasAll([
+          'planId', 'relationshipId', 'participantUids', 'title', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'planId', 'relationshipId', 'participantUids', 'title', 'summary', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.planId) && data.planId == planId
+        && isValidId(data.relationshipId)
+        && isValidMentorshipPair(data.participantUids)
+        && data.createdByUid in data.participantUids
+        && data.title is string && data.title.size() >= 3 && data.title.size() <= 160
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipActionItem(data, planId, itemId) {
+      return data.keys().hasAll([
+          'itemId', 'planId', 'relationshipId', 'participantUids', 'title',
+          'assignedToUid', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'itemId', 'planId', 'relationshipId', 'participantUids', 'title',
+          'description', 'assignedToUid', 'dueDate', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.itemId) && data.itemId == itemId
+        && isValidId(data.planId) && data.planId == planId
+        && isValidId(data.relationshipId)
+        && isValidMentorshipPair(data.participantUids)
+        && data.assignedToUid in data.participantUids
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 180
+        && data.status in ['NOT_STARTED', 'IN_PROGRESS', 'BLOCKED', 'UNDER_REVIEW', 'COMPLETED', 'CANCELLED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipProgramme(data, programmeId) {
+      return data.keys().hasAll([
+          'programmeId', 'title', 'organiserName', 'description', 'countryCode',
+          'sectors', 'officialSourceUrl', 'verificationStatus', 'status',
+          'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'programmeId', 'title', 'organiserName', 'description', 'countryCode',
+          'sectors', 'officialSourceUrl', 'verificationStatus', 'status',
+          'applicationDeadline', 'createdByUid', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.programmeId) && data.programmeId == programmeId
+        && data.title is string && data.title.size() >= 4 && data.title.size() <= 180
+        && data.organiserName is string && data.organiserName.size() >= 2 && data.organiserName.size() <= 160
+        && data.description is string && data.description.size() >= 10 && data.description.size() <= 2000
+        && isValidNetworkCountryCode(data.countryCode)
+        && isValidMentorshipStringList(data.sectors, 10)
+        && data.officialSourceUrl is string && data.officialSourceUrl.matches('^https://.*')
+        && isMentorshipVerificationStatus(data.verificationStatus)
+        && data.status in ['DRAFT', 'ACTIVE', 'CLOSED', 'ARCHIVED']
+        && isValidId(data.createdByUid)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipProgrammeApplication(data, applicationId) {
+      return data.keys().hasAll([
+          'applicationId', 'programmeId', 'applicantUid', 'statement', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'applicationId', 'programmeId', 'applicantUid', 'statement', 'status', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.applicationId) && data.applicationId == applicationId
+        && isValidId(data.programmeId)
+        && isValidId(data.applicantUid)
+        && data.statement is string && data.statement.size() >= 10 && data.statement.size() <= 1500
+        && data.status in ['SUBMITTED', 'UNDER_REVIEW', 'ACCEPTED', 'DECLINED', 'WITHDRAWN']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipFeedback(data, feedbackId) {
+      return data.keys().hasAll([
+          'feedbackId', 'relationshipId', 'authorUid', 'recipientUid', 'rating', 'comment', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'feedbackId', 'relationshipId', 'authorUid', 'recipientUid', 'rating', 'comment', 'createdAt'
+        ])
+        && isValidId(data.feedbackId) && data.feedbackId == feedbackId
+        && isValidId(data.relationshipId)
+        && isValidId(data.authorUid) && isValidId(data.recipientUid)
+        && data.authorUid != data.recipientUid
+        && data.rating is int && data.rating >= 1 && data.rating <= 5
+        && data.comment is string && data.comment.size() >= 5 && data.comment.size() <= 1200
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMentorshipReport(data, reportId) {
+      return data.keys().hasAll([
+          'reportId', 'reporterUid', 'targetType', 'targetId', 'reason', 'details', 'status', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'reportId', 'reporterUid', 'targetType', 'targetId', 'reason', 'details', 'status', 'reviewerNotes', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.reportId) && data.reportId == reportId
+        && isValidId(data.reporterUid)
+        && data.targetType in ['MENTOR', 'MENTEE', 'RELATIONSHIP', 'SESSION', 'PROGRAMME', 'FEEDBACK']
+        && isValidId(data.targetId)
+        && data.reason in ['IMPERSONATION', 'HARASSMENT', 'FRAUD', 'MISCONDUCT', 'UNVERIFIED_CLAIM', 'SPAM', 'OTHER']
+        && data.details is string && data.details.size() >= 10 && data.details.size() <= 1500
+        && data.status in ['OPEN', 'UNDER_REVIEW', 'RESOLVED', 'DISMISSED']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipPrivateNote(data, noteId) {
+      return data.keys().hasAll([
+          'noteId', 'relationshipId', 'participantUids', 'authorUid', 'visibility', 'title', 'content', 'createdAt', 'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'noteId', 'relationshipId', 'participantUids', 'authorUid', 'visibility', 'title', 'content', 'createdAt', 'updatedAt'
+        ])
+        && isValidId(data.noteId) && data.noteId == noteId
+        && isValidId(data.relationshipId)
+        && isValidMentorshipPair(data.participantUids)
+        && data.authorUid in data.participantUids
+        && data.visibility in ['PRIVATE', 'SHARED']
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.content is string && data.content.size() >= 1 && data.content.size() <= 3000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMentorshipSharedDocument(data, docId) {
+      return data.keys().hasAll([
+          'docId', 'relationshipId', 'participantUids', 'uploadedByUid', 'title', 'externalUrl', 'category', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'docId', 'relationshipId', 'participantUids', 'uploadedByUid', 'title', 'externalUrl', 'category', 'createdAt'
+        ])
+        && isValidId(data.docId) && data.docId == docId
+        && isValidId(data.relationshipId)
+        && isValidMentorshipPair(data.participantUids)
+        && data.uploadedByUid in data.participantUids
+        && data.title is string && data.title.size() >= 2 && data.title.size() <= 160
+        && data.externalUrl is string && data.externalUrl.matches('^https://.*')
+        && data.category in ['AGENDA', 'NOTES', 'PITCH_DECK', 'PLAN', 'TEMPLATE', 'OTHER']
+        && data.createdAt is timestamp;
+    }
+
+    function isValidMentorshipAuditLog(data, auditId) {
+      return data.keys().hasAll(['auditId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && data.keys().hasOnly(['auditId', 'actorUid', 'action', 'entityType', 'entityId', 'summary', 'createdAt'])
+        && isValidId(data.auditId) && data.auditId == auditId
+        && isValidId(data.actorUid)
+        && data.action is string && data.action.size() >= 2 && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() >= 2 && data.entityType.size() <= 60
+        && isValidId(data.entityId)
+        && data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 300
+        && data.createdAt is timestamp;
+    }
+
+    match /mentorshipMentorProfiles/{mentorId} {
+      allow get, list: if existing().visibility == 'PUBLIC'
+        || (isVerifiedUser() && (
+          existing().visibility == 'REGISTERED_ONLY'
+          || existing().userId == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        ));
+      allow create: if isValidId(mentorId)
+        && isVerifiedUser()
+        && isValidMentorshipMentorProfile(incoming(), mentorId)
+        && incoming().userId == request.auth.uid
+        && incoming().verificationStatus == 'UNVERIFIED'
+        && incoming().completedSessionsCount == 0
+        && incoming().feedbackCount == 0
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(mentorId)
+        && isVerifiedUser()
+        && isValidMentorshipMentorProfile(incoming(), mentorId)
+        && incoming().mentorId == existing().mentorId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          (existing().userId == request.auth.uid
+            && !incoming().diff(existing()).affectedKeys().hasAny([
+              'verificationStatus', 'trustFlags', 'completedSessionsCount', 'feedbackCount', 'averageRating'
+            ]))
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        );
+      allow delete: if false;
+    }
+
+    match /mentorshipMenteeProfiles/{menteeId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().userId == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(menteeId)
+        && isVerifiedUser()
+        && isValidMentorshipMenteeProfile(incoming(), menteeId)
+        && incoming().userId == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(menteeId)
+        && isVerifiedUser()
+        && isValidMentorshipMenteeProfile(incoming(), menteeId)
+        && existing().userId == request.auth.uid
+        && incoming().menteeId == existing().menteeId
+        && incoming().userId == existing().userId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipVerificationRecords/{recordId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().applicantUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(recordId)
+        && isVerifiedUser()
+        && isValidMentorshipVerificationRecord(incoming(), recordId)
+        && incoming().applicantUid == request.auth.uid
+        && incoming().mentorId == request.auth.uid
+        && incoming().status == 'SUBMITTED'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(recordId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidMentorshipVerificationRecord(incoming(), recordId)
+        && incoming().recordId == existing().recordId
+        && incoming().mentorId == existing().mentorId
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'reviewerUid', 'reviewNotes', 'expiresAt', 'history', 'updatedAt'
+        ])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipRequests/{requestId} {
+      allow get, list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidMentorshipRequest(incoming(), requestId)
+        && incoming().menteeUid == request.auth.uid
+        && incoming().status in ['DRAFT', 'SUBMITTED', 'SENT_TO_MENTOR']
+        && incoming().paymentStatus in ['NOT_REQUIRED', 'REQUIRES_PROVIDER']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(requestId)
+        && isVerifiedUser()
+        && isValidMentorshipRequest(incoming(), requestId)
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']))
+        && incoming().requestId == existing().requestId
+        && incoming().participantUids == existing().participantUids
+        && incoming().menteeUid == existing().menteeUid
+        && incoming().mentorUid == existing().mentorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().paymentStatus == existing().paymentStatus
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'status', 'relationshipId', 'statusHistory', 'objective', 'message', 'updatedAt'
+        ])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipRelationships/{relationshipId} {
+      allow get, list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(relationshipId)
+        && isVerifiedUser()
+        && isValidMentorshipRelationship(incoming(), relationshipId)
+        && request.auth.uid in incoming().participantUids
+        && incoming().status == 'ACTIVE'
+        && incoming().paymentStatus in ['NOT_REQUIRED', 'REQUIRES_PROVIDER']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(relationshipId)
+        && isVerifiedUser()
+        && isValidMentorshipRelationship(incoming(), relationshipId)
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']))
+        && incoming().relationshipId == existing().relationshipId
+        && incoming().requestId == existing().requestId
+        && incoming().participantUids == existing().participantUids
+        && incoming().menteeUid == existing().menteeUid
+        && incoming().mentorUid == existing().mentorUid
+        && incoming().paymentStatus == existing().paymentStatus
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'statusHistory', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipSessions/{sessionId} {
+      allow get, list: if isVerifiedUser()
+        && (request.auth.uid in existing().participantUids
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(sessionId)
+        && isVerifiedUser()
+        && isValidMentorshipSession(incoming(), sessionId)
+        && incoming().proposedByUid == request.auth.uid
+        && incoming().status in ['PROPOSED', 'PENDING_CONFIRMATION']
+        && incoming().paymentStatus in ['NOT_REQUIRED', 'REQUIRES_PROVIDER']
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(sessionId)
+        && isVerifiedUser()
+        && isValidMentorshipSession(incoming(), sessionId)
+        && request.auth.uid in existing().participantUids
+        && incoming().sessionId == existing().sessionId
+        && incoming().relationshipId == existing().relationshipId
+        && incoming().participantUids == existing().participantUids
+        && incoming().mentorUid == existing().mentorUid
+        && incoming().menteeUid == existing().menteeUid
+        && incoming().paymentStatus == existing().paymentStatus
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipActionPlans/{planId} {
+      allow get, list: if isVerifiedUser()
+        && request.auth.uid in existing().participantUids;
+      allow create: if isValidId(planId)
+        && isVerifiedUser()
+        && isValidMentorshipActionPlan(incoming(), planId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(planId)
+        && isVerifiedUser()
+        && isValidMentorshipActionPlan(incoming(), planId)
+        && request.auth.uid in existing().participantUids
+        && incoming().planId == existing().planId
+        && incoming().relationshipId == existing().relationshipId
+        && incoming().participantUids == existing().participantUids
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'summary', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get, list: if isVerifiedUser()
+          && request.auth.uid in existing().participantUids;
+        allow create: if isValidId(itemId)
+          && isVerifiedUser()
+          && isValidMentorshipActionItem(incoming(), planId, itemId)
+          && request.auth.uid in incoming().participantUids
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time;
+        allow update: if isValidId(itemId)
+          && isVerifiedUser()
+          && isValidMentorshipActionItem(incoming(), planId, itemId)
+          && request.auth.uid in existing().participantUids
+          && incoming().itemId == existing().itemId
+          && incoming().planId == existing().planId
+          && incoming().relationshipId == existing().relationshipId
+          && incoming().participantUids == existing().participantUids
+          && incoming().createdAt == existing().createdAt
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'description', 'assignedToUid', 'dueDate', 'status', 'updatedAt'])
+          && incoming().updatedAt == request.time;
+        allow delete: if false;
+      }
+    }
+
+    match /mentorshipProgrammes/{programmeId} {
+      allow get, list: if existing().status == 'ACTIVE'
+        || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+      allow create: if isValidId(programmeId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidMentorshipProgramme(incoming(), programmeId)
+        && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(programmeId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidMentorshipProgramme(incoming(), programmeId)
+        && incoming().programmeId == existing().programmeId
+        && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipProgrammeApplications/{applicationId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().applicantUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(applicationId)
+        && isVerifiedUser()
+        && isValidMentorshipProgrammeApplication(incoming(), applicationId)
+        && incoming().applicantUid == request.auth.uid
+        && incoming().status == 'SUBMITTED'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(applicationId)
+        && isVerifiedUser()
+        && isValidMentorshipProgrammeApplication(incoming(), applicationId)
+        && incoming().applicationId == existing().applicationId
+        && incoming().programmeId == existing().programmeId
+        && incoming().applicantUid == existing().applicantUid
+        && incoming().createdAt == existing().createdAt
+        && (
+          (existing().applicantUid == request.auth.uid && incoming().status == 'WITHDRAWN')
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        )
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipFeedback/{feedbackId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().authorUid == request.auth.uid
+          || existing().recipientUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(feedbackId)
+        && isVerifiedUser()
+        && isValidMentorshipFeedback(incoming(), feedbackId)
+        && incoming().authorUid == request.auth.uid
+        && exists(/databases/$(database)/documents/mentorshipRelationships/$(incoming().relationshipId))
+        && request.auth.uid in get(/databases/$(database)/documents/mentorshipRelationships/$(incoming().relationshipId)).data.participantUids
+        && incoming().recipientUid in get(/databases/$(database)/documents/mentorshipRelationships/$(incoming().relationshipId)).data.participantUids
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    match /mentorshipReports/{reportId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().reporterUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(reportId)
+        && isVerifiedUser()
+        && isValidMentorshipReport(incoming(), reportId)
+        && incoming().reporterUid == request.auth.uid
+        && incoming().status == 'OPEN'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(reportId)
+        && isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER'])
+        && isValidMentorshipReport(incoming(), reportId)
+        && incoming().reportId == existing().reportId
+        && incoming().reporterUid == existing().reporterUid
+        && incoming().targetType == existing().targetType
+        && incoming().targetId == existing().targetId
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewerNotes', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
+    }
+
+    match /mentorshipPrivateNotes/{noteId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().authorUid == request.auth.uid
+          || (existing().visibility == 'SHARED' && request.auth.uid in existing().participantUids));
+      allow create: if isValidId(noteId)
+        && isVerifiedUser()
+        && isValidMentorshipPrivateNote(incoming(), noteId)
+        && incoming().authorUid == request.auth.uid
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(noteId)
+        && isVerifiedUser()
+        && isValidMentorshipPrivateNote(incoming(), noteId)
+        && existing().authorUid == request.auth.uid
+        && incoming().noteId == existing().noteId
+        && incoming().relationshipId == existing().relationshipId
+        && incoming().participantUids == existing().participantUids
+        && incoming().authorUid == existing().authorUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().diff(existing()).affectedKeys().hasOnly(['visibility', 'title', 'content', 'updatedAt'])
+        && incoming().updatedAt == request.time;
+      allow delete: if isVerifiedUser() && existing().authorUid == request.auth.uid;
+    }
+
+    match /mentorshipSharedDocuments/{docId} {
+      allow get, list: if isVerifiedUser()
+        && request.auth.uid in existing().participantUids;
+      allow create: if isValidId(docId)
+        && isVerifiedUser()
+        && isValidMentorshipSharedDocument(incoming(), docId)
+        && incoming().uploadedByUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isVerifiedUser() && existing().uploadedByUid == request.auth.uid;
+    }
+
+    match /mentorshipAuditLogs/{auditId} {
+      allow get, list: if isVerifiedUser()
+        && (existing().actorUid == request.auth.uid
+          || isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']));
+      allow create: if isValidId(auditId)
+        && isVerifiedUser()
+        && isValidMentorshipAuditLog(incoming(), auditId)
+        && incoming().actorUid == request.auth.uid
+        && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // PHASE 11: PAPERWORK & GOVERNMENT COMPLIANCE INTELLIGENCE
+    // -------------------------------------------------------------------------
+
+    function cmpIsOwnerOrMember(d) {
+      return isVerifiedUser()
+        && (d.ownerUid == request.auth.uid
+          || (d.get('businessId', '') is string && d.get('businessId', '').size() > 0 && isActiveBusinessMember(d.get('businessId', ''))));
+    }
+
+    function cmpIsAdmin() {
+      return isAdminRole(['SUPER_ADMIN', 'ENQUIRY_MANAGER']);
+    }
+
+    function cmpOptStr(d, k, maxLen) {
+      return !(k in d) || (d[k] is string && d[k].size() <= maxLen);
+    }
+
+    function cmpOptId(d, k) {
+      return !(k in d) || d[k] == '' || isValidId(d[k]);
+    }
+
+    function cmpOptDate(d, k) {
+      return !(k in d) || d[k] == '' || isValidDateString(d[k]);
+    }
+
+    function cmpOptUrl(d, k) {
+      return !(k in d) || d[k] == '' || isValidHttpsUrl(d[k]);
+    }
+
+    function cmpIsCat(v) {
+      return v in ['BUSINESS_REGISTRATION', 'TAX', 'LABOUR_AND_SOCIAL_SECURITY', 'SECTOR_LICENCE', 'FOOD_SAFETY', 'TRADE_IMPORT_EXPORT', 'INTELLECTUAL_PROPERTY', 'CORPORATE_GOVERNANCE', 'ENVIRONMENTAL', 'DATA_AND_PRIVACY', 'OTHER'];
+    }
+
+    function cmpIsProv(v) {
+      return v in ['OFFICIAL_FACT', 'USER_DECLARATION', 'ESTIMATE', 'PLATFORM_RECOMMENDATION', 'UNVERIFIED'];
+    }
+
+    function cmpIsList(v, n) {
+      return v is list && v.size() <= n;
+    }
+
+    function cmpStr(v, minL, maxL) {
+      return v is string && v.size() >= minL && v.size() <= maxL;
+    }
+
+    function cmpCc(v) {
+      return v is string && v.size() == 2 && v.matches('^[A-Z]{2}$');
+    }
+
+    function cmpCreateBase(d, idKey, idVal) {
+      return isValidId(idVal)
+        && isVerifiedUser()
+        && d[idKey] == idVal
+        && d.ownerUid == request.auth.uid
+        && cmpOptId(d, 'businessId')
+        && (!( 'businessId' in d) || d.businessId == '' || isActiveBusinessMember(d.businessId))
+        && d.createdAt == request.time;
+    }
+
+    function cmpUnchangedCore(d, e, idKey) {
+      return d[idKey] == e[idKey] && d.ownerUid == e.ownerUid && d.createdAt == e.createdAt && d.updatedAt == request.time;
+    }
+
+    function cmpValidAdminMeta(d, idKey, idVal) {
+      return cmpIsAdmin() && isValidId(idVal) && d[idKey] == idVal && cmpCc(d.countryCode) && cmpStr(d.authorityName, 2, 180) && cmpIsCat(d.category) && isValidDateString(d.lastVerifiedDate) && d.status in ['ACTIVE', 'DRAFT', 'ARCHIVED'] && isValidId(d.createdByUid);
+    }
+
+    match /complianceProfiles/{profileId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'profileId', profileId)
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['profileId', 'ownerUid', 'businessName', 'countryCode', 'jurisdiction', 'entityType', 'lifecycleStage', 'employeeBand', 'annualTurnoverBand', 'currencyCode', 'flags', 'provenanceType', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['profileId', 'ownerUid', 'businessId', 'businessName', 'countryCode', 'jurisdiction', 'entityType', 'lifecycleStage', 'sectorCode', 'industryLabels', 'employeeBand', 'annualTurnoverBand', 'currencyCode', 'flags', 'provenanceType', 'createdAt', 'updatedAt'])
+        && cmpStr(incoming().businessName, 2, 160) && cmpCc(incoming().countryCode) && cmpStr(incoming().jurisdiction, 1, 120)
+        && incoming().entityType in ['ASPIRING_FOUNDER', 'SOLE_PROPRIETORSHIP', 'PARTNERSHIP', 'LLP', 'PRIVATE_LIMITED', 'PUBLIC_LIMITED', 'OPC', 'COOPERATIVE', 'NON_PROFIT', 'LLC', 'CORPORATION', 'OTHER']
+        && incoming().lifecycleStage in ['PRE_REGISTRATION', 'EARLY_OPERATION', 'GROWTH', 'ESTABLISHED', 'WINDING_DOWN']
+        && incoming().employeeBand in ['SOLO', 'MICRO_1_9', 'SMALL_10_49', 'MEDIUM_50_249', 'LARGE_250_PLUS']
+        && incoming().annualTurnoverBand in ['PRE_REVENUE', 'UNDER_20L', 'BETWEEN_20L_40L', 'BETWEEN_40L_1CR', 'BETWEEN_1CR_5CR', 'BETWEEN_5CR_25CR', 'OVER_25CR', 'OTHER_CURRENCY']
+        && cmpStr(incoming().currencyCode, 3, 3) && cmpIsList(incoming().flags, 20) && cmpIsProv(incoming().provenanceType) && cmpOptStr(incoming(), 'sectorCode', 64);
+      allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'profileId')
+        && cmpStr(incoming().businessName, 2, 160) && cmpCc(incoming().countryCode) && cmpIsProv(incoming().provenanceType);
+      allow delete: if false;
+    }
+
+    match /complianceRequirements/{requirementId} {
+      allow get, list: if existing().status == 'ACTIVE' || cmpIsAdmin();
+      allow create: if cmpValidAdminMeta(incoming(), 'requirementId', requirementId)
+        && incoming().createdByUid == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && cmpStr(incoming().title, 3, 200) && isValidHttpsUrl(incoming().officialSourceUrl) && cmpStr(incoming().summary, 10, 1500)
+        && cmpIsProv(incoming().provenanceType) && incoming().verificationStatus in ['VERIFIED', 'PARTIALLY_VERIFIED', 'NEEDS_REVIEW', 'ARCHIVED']
+        && cmpStr(incoming().disclaimer, 10, 500);
+      allow update: if cmpValidAdminMeta(incoming(), 'requirementId', requirementId)
+        && incoming().requirementId == existing().requirementId && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && isValidHttpsUrl(incoming().officialSourceUrl);
+      allow delete: if false;
+    }
+
+    match /compliancePortals/{portalId} {
+      allow get, list: if existing().status == 'ACTIVE' || cmpIsAdmin();
+      allow create: if cmpValidAdminMeta(incoming(), 'portalId', portalId)
+        && incoming().createdByUid == request.auth.uid && incoming().createdAt == request.time && incoming().updatedAt == request.time
+        && cmpStr(incoming().name, 2, 180) && isValidHttpsUrl(incoming().officialUrl) && cmpStr(incoming().description, 10, 1000);
+      allow update: if cmpValidAdminMeta(incoming(), 'portalId', portalId)
+        && incoming().portalId == existing().portalId && incoming().createdByUid == existing().createdByUid
+        && incoming().createdAt == existing().createdAt && incoming().updatedAt == request.time
+        && isValidHttpsUrl(incoming().officialUrl);
+      allow delete: if false;
+    }
+
+    match /complianceAssessments/{assessmentId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'assessmentId', assessmentId)
+        && isValidId(incoming().profileId) && cmpCc(incoming().countryCode)
+        && cmpIsList(incoming().matchedRequirementIds, 100) && cmpIsList(incoming().conditionalRequirementIds, 100)
+        && cmpStr(incoming().summary, 5, 1500) && cmpStr(incoming().disclaimer, 10, 500);
+      allow update, delete: if false;
+    }
+
+    match /complianceChecklists/{checklistId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'checklistId', checklistId)
+        && incoming().updatedAt == request.time && isValidId(incoming().profileId)
+        && cmpStr(incoming().title, 2, 180) && cmpCc(incoming().countryCode)
+        && incoming().status in ['ACTIVE', 'COMPLETED', 'ARCHIVED']
+        && incoming().totalItems is int && incoming().totalItems >= 0 && incoming().totalItems <= 500
+        && incoming().completedItems is int && incoming().completedItems >= 0 && incoming().completedItems <= incoming().totalItems;
+      allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'checklistId')
+        && incoming().profileId == existing().profileId
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'totalItems', 'completedItems', 'updatedAt'])
+        && incoming().completedItems <= incoming().totalItems;
+      allow delete: if false;
+
+      match /items/{itemId} {
+        allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+        allow create: if cmpCreateBase(incoming(), 'itemId', itemId)
+          && incoming().checklistId == checklistId && incoming().updatedAt == request.time
+          && cmpOptId(incoming(), 'requirementId') && cmpStr(incoming().title, 2, 200) && cmpOptStr(incoming(), 'notes', 1500)
+          && incoming().priority in ['HIGH', 'MEDIUM', 'LOW']
+          && incoming().status in ['NOT_STARTED', 'IN_PROGRESS', 'READY_TO_FILE', 'SUBMITTED', 'COMPLETED', 'NOT_APPLICABLE']
+          && cmpOptDate(incoming(), 'dueDate');
+        allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'itemId')
+          && incoming().checklistId == existing().checklistId
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'priority', 'status', 'dueDate', 'updatedAt']);
+        allow delete: if false;
+      }
+    }
+
+    function cmpUserActive() {
+      return !exists(/databases/$(database)/documents/users/$(request.auth.uid))
+        || get(/databases/$(database)/documents/users/$(request.auth.uid)).data.accountStatus == 'ACTIVE';
+    }
+
+    function cmpCanReadDoc(d) {
+      return isVerifiedUser() && cmpUserActive()
+        && (d.ownerUid == request.auth.uid
+          || request.auth.uid in d.get('sharedWithUids', [])
+          || (d.visibility == 'BUSINESS_MEMBERS'
+            && d.get('businessId', '') is string && d.get('businessId', '').size() > 0
+            && isBusinessOperational(d.get('businessId', ''))
+            && isActiveBusinessMember(d.get('businessId', ''))));
+    }
+
+    match /complianceDocuments/{docId} {
+      allow get, list: if cmpCanReadDoc(existing());
+      allow create: if cmpCreateBase(incoming(), 'docId', docId) && cmpUserActive()
+        && incoming().updatedAt == request.time && cmpOptId(incoming(), 'requirementId')
+        && cmpStr(incoming().title, 2, 180) && cmpStr(incoming().fileName, 1, 180) && cmpStr(incoming().mimeType, 3, 100)
+        && incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1 && incoming().fileSizeBytes <= 52428800
+        && cmpOptUrl(incoming(), 'storageRefUrl')
+        && cmpOptStr(incoming(), 'storageObjectPath', 420)
+        && cmpOptStr(incoming(), 'sha256', 64)
+        && cmpOptDate(incoming(), 'retentionUntil')
+        && (!('sharedWithUids' in incoming()) || cmpIsList(incoming().sharedWithUids, 25))
+        && incoming().category in ['INCORPORATION', 'TAX', 'LICENCE', 'IDENTITY', 'FINANCIAL', 'LABOUR', 'TRADE', 'CONTRACT', 'COMPLIANCE_PROOF', 'OTHER']
+        && incoming().visibility in ['PRIVATE', 'BUSINESS_MEMBERS']
+        && (incoming().visibility != 'BUSINESS_MEMBERS' || ('businessId' in incoming() && incoming().businessId != '' && isBusinessOperational(incoming().businessId)))
+        && incoming().status in ['DRAFT', 'READY', 'ACTIVE', 'EXPIRING_SOON', 'EXPIRED', 'ARCHIVED']
+        && cmpOptDate(incoming(), 'issuedDate') && cmpOptDate(incoming(), 'expiryDate') && cmpIsProv(incoming().provenanceType);
+      allow update: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid
+        && cmpUnchangedCore(incoming(), existing(), 'docId') && cmpOptUrl(incoming(), 'storageRefUrl')
+        && cmpOptStr(incoming(), 'storageObjectPath', 420) && cmpOptStr(incoming(), 'sha256', 64)
+        && cmpOptDate(incoming(), 'retentionUntil') && cmpOptStr(incoming(), 'archiveReason', 300)
+        && (!('sharedWithUids' in incoming()) || cmpIsList(incoming().sharedWithUids, 25))
+        && (incoming().visibility != 'BUSINESS_MEMBERS' || ('businessId' in incoming() && incoming().businessId != '' && isBusinessOperational(incoming().businessId) && isActiveBusinessMember(incoming().businessId)))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'fileName', 'mimeType', 'fileSizeBytes', 'storageRefUrl', 'storageProvider', 'storageObjectPath', 'sha256', 'currentVersion', 'sharedWithUids', 'visibility', 'status', 'issuedDate', 'expiryDate', 'retentionUntil', 'retentionHold', 'archivedAt', 'archiveReason', 'updatedAt']);
+      allow delete: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid
+        && existing().get('retentionHold', false) == false;
+
+      match /versions/{versionId} {
+        allow get, list: if isVerifiedUser() && cmpUserActive()
+          && exists(/databases/$(database)/documents/complianceDocuments/$(docId))
+          && (existing().ownerUid == request.auth.uid
+            || cmpCanReadDoc(get(/databases/$(database)/documents/complianceDocuments/$(docId)).data));
+        allow create: if isValidId(versionId) && isVerifiedUser() && cmpUserActive()
+          && exists(/databases/$(database)/documents/complianceDocuments/$(docId))
+          && get(/databases/$(database)/documents/complianceDocuments/$(docId)).data.ownerUid == request.auth.uid
+          && incoming().versionId == versionId && incoming().docId == docId
+          && incoming().ownerUid == request.auth.uid && incoming().uploadedByUid == request.auth.uid
+          && incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000
+          && cmpStr(incoming().fileName, 1, 180) && cmpStr(incoming().mimeType, 3, 100)
+          && incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1 && incoming().fileSizeBytes <= 10485760
+          && cmpStr(incoming().sha256, 64, 64) && cmpStr(incoming().storageObjectPath, 10, 420)
+          && incoming().storageProvider in ['BACKBLAZE_B2_S3', 'FIREBASE_STORAGE_REST'] && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+
+      match /accessLogs/{accessId} {
+        allow get, list: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid;
+        allow create: if isValidId(accessId) && isVerifiedUser() && cmpUserActive()
+          && exists(/databases/$(database)/documents/complianceDocuments/$(docId))
+          && incoming().keys().hasAll(['accessId', 'docId', 'ownerUid', 'actorUid', 'action', 'summary', 'createdAt'])
+          && incoming().keys().hasOnly(['accessId', 'docId', 'ownerUid', 'actorUid', 'action', 'versionNumber', 'summary', 'createdAt'])
+          && incoming().accessId == accessId && incoming().docId == docId
+          && incoming().actorUid == request.auth.uid
+          && incoming().ownerUid == get(/databases/$(database)/documents/complianceDocuments/$(docId)).data.ownerUid
+          && cmpCanReadDoc(get(/databases/$(database)/documents/complianceDocuments/$(docId)).data)
+          && (
+            (get(/databases/$(database)/documents/complianceDocuments/$(docId)).data.ownerUid == request.auth.uid
+              && incoming().action in ['UPLOAD', 'REPLACE_VERSION', 'DOWNLOAD', 'PREVIEW', 'ISSUE_TICKET', 'SHARE', 'REVOKE_SHARE', 'ARCHIVE', 'DELETE'])
+            || incoming().action in ['DOWNLOAD', 'PREVIEW', 'ISSUE_TICKET']
+          )
+          && (!('versionNumber' in incoming()) || (incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000))
+          && cmpStr(incoming().summary, 1, 300) && incoming().createdAt == request.time;
+        allow update, delete: if false;
+      }
+    }
+
+    match /complianceUploadSessions/{sessionId} {
+      allow get, list: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid;
+      allow create: if cmpCreateBase(incoming(), 'sessionId', sessionId) && cmpUserActive()
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['sessionId', 'ownerUid', 'docId', 'operation', 'versionNumber', 'fileName', 'mimeType', 'fileSizeBytes', 'storageObjectPath', 'status', 'expiresAt', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['sessionId', 'ownerUid', 'businessId', 'docId', 'operation', 'versionNumber', 'fileName', 'mimeType', 'fileSizeBytes', 'storageObjectPath', 'status', 'cleanupStatus', 'failureReason', 'metadataJson', 'expiresAt', 'createdAt', 'updatedAt'])
+        && isValidId(incoming().docId)
+        && incoming().operation in ['CREATE', 'REPLACE_VERSION']
+        && incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000
+        && cmpStr(incoming().fileName, 1, 180) && cmpStr(incoming().mimeType, 3, 100)
+        && incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1 && incoming().fileSizeBytes <= 10485760
+        && cmpStr(incoming().storageObjectPath, 10, 420)
+        && incoming().status == 'PENDING'
+        && cmpStr(incoming().expiresAt, 10, 40)
+        && cmpOptStr(incoming(), 'failureReason', 300)
+        && cmpOptStr(incoming(), 'metadataJson', 4000);
+      allow update: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid
+        && existing().status == 'PENDING'
+        && cmpUnchangedCore(incoming(), existing(), 'sessionId')
+        && incoming().docId == existing().docId
+        && incoming().versionNumber == existing().versionNumber
+        && incoming().storageObjectPath == existing().storageObjectPath
+        && incoming().status in ['COMPLETED', 'FAILED', 'EXPIRED']
+        && (!('cleanupStatus' in incoming()) || incoming().cleanupStatus in ['NOT_NEEDED', 'DELETED', 'RECONCILIATION_REQUIRED'])
+        && cmpOptStr(incoming(), 'failureReason', 300)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'cleanupStatus', 'failureReason', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /complianceStorageReconciliation/{jobId} {
+      allow get, list: if isVerifiedUser() && cmpUserActive() && (existing().ownerUid == request.auth.uid || cmpIsAdmin());
+      allow create: if isValidId(jobId) && isVerifiedUser() && cmpUserActive()
+        && incoming().jobId == jobId && incoming().ownerUid == request.auth.uid
+        && incoming().keys().hasAll(['jobId', 'ownerUid', 'docId', 'versionNumber', 'storageObjectPath', 'reason', 'status', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['jobId', 'ownerUid', 'docId', 'sessionId', 'versionNumber', 'storageObjectPath', 'reason', 'status', 'resolutionNote', 'createdAt', 'updatedAt'])
+        && isValidId(incoming().docId) && cmpOptId(incoming(), 'sessionId')
+        && incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000
+        && cmpStr(incoming().storageObjectPath, 10, 420)
+        && cmpStr(incoming().reason, 3, 300)
+        && incoming().status == 'PENDING_CLEANUP'
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerifiedUser() && cmpUserActive() && (existing().ownerUid == request.auth.uid || cmpIsAdmin())
+        && existing().status == 'PENDING_CLEANUP'
+        && cmpUnchangedCore(incoming(), existing(), 'jobId')
+        && incoming().docId == existing().docId
+        && incoming().storageObjectPath == existing().storageObjectPath
+        && incoming().status == 'RESOLVED'
+        && cmpOptStr(incoming(), 'resolutionNote', 300)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['status', 'resolutionNote', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /complianceRenewals/{renewalId} {
+      allow get, list: if cmpIsOwnerOrMember(existing());
+      allow create: if cmpCreateBase(incoming(), 'renewalId', renewalId)
+        && incoming().updatedAt == request.time && cmpOptId(incoming(), 'docId') && cmpOptId(incoming(), 'requirementId')
+        && cmpStr(incoming().title, 2, 180) && isValidDateString(incoming().expiryDate)
+        && incoming().reminderDaysBefore is int && incoming().reminderDaysBefore >= 1 && incoming().reminderDaysBefore <= 365
+        && incoming().status in ['UPCOMING', 'DUE_SOON', 'OVERDUE', 'RENEWAL_IN_PROGRESS', 'RENEWED', 'DISMISSED'] && cmpOptStr(incoming(), 'notes', 1000);
+      allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'renewalId')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'expiryDate', 'reminderDaysBefore', 'status', 'notes', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /complianceFilings/{filingId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'filingId', filingId)
+        && incoming().updatedAt == request.time && cmpOptId(incoming(), 'requirementId')
+        && cmpStr(incoming().title, 2, 180) && cmpStr(incoming().authorityName, 2, 180) && cmpOptUrl(incoming(), 'portalUrl')
+        && cmpOptDate(incoming(), 'dueDate') && cmpOptDate(incoming(), 'submittedDate') && cmpOptStr(incoming(), 'notes', 1500)
+        && incoming().status in ['DRAFT', 'PREPARING', 'READY_TO_FILE', 'SUBMITTED_BY_USER', 'ACKNOWLEDGED', 'CLOSED', 'CANCELLED']
+        && incoming().authorityVerificationStatus in ['UNVERIFIED', 'USER_RECORDED_REF'];
+      allow update: if cmpUnchangedCore(incoming(), existing(), 'filingId') && cmpOptUrl(incoming(), 'portalUrl')
+        && (
+          (cmpIsOwnerOrMember(existing())
+            && incoming().authorityVerificationStatus in ['UNVERIFIED', 'USER_RECORDED_REF']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'portalUrl', 'periodLabel', 'referenceNumber', 'dueDate', 'submittedDate', 'status', 'authorityVerificationStatus', 'notes', 'updatedAt']))
+          || (cmpIsAdmin()
+            && incoming().authorityVerificationStatus in ['UNVERIFIED', 'USER_RECORDED_REF', 'ADMIN_REVIEWED', 'REJECTED']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['authorityVerificationStatus', 'notes', 'updatedAt']))
+        );
+      allow delete: if false;
+    }
+
+    match /complianceDeadlines/{deadlineId} {
+      allow get, list: if cmpIsOwnerOrMember(existing());
+      allow create: if cmpCreateBase(incoming(), 'deadlineId', deadlineId)
+        && incoming().updatedAt == request.time && cmpOptId(incoming(), 'requirementId')
+        && cmpStr(incoming().title, 2, 180) && isValidDateString(incoming().dueDate)
+        && incoming().category in ['FILING', 'RENEWAL', 'LICENCE', 'TAX', 'LABOUR', 'GOVERNANCE', 'OTHER']
+        && incoming().status in ['SCHEDULED', 'DUE_SOON', 'OVERDUE', 'COMPLETED', 'DISMISSED']
+        && cmpIsProv(incoming().provenanceType) && cmpOptStr(incoming(), 'notes', 1000);
+      allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'deadlineId')
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dueDate', 'category', 'status', 'notes', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /complianceRegulatoryChanges/{changeId} {
+      allow get, list: if existing().status == 'ACTIVE' || cmpIsAdmin();
+      allow create: if cmpIsAdmin() && isValidId(changeId) && incoming().changeId == changeId
+        && cmpCc(incoming().countryCode) && cmpStr(incoming().authorityName, 2, 180) && cmpIsCat(incoming().category)
+        && cmpStr(incoming().title, 5, 220) && cmpStr(incoming().summary, 10, 1500) && isValidHttpsUrl(incoming().officialSourceUrl)
+        && incoming().severity in ['INFO', 'ACTION_NEEDED', 'HIGH_IMPACT']
+        && incoming().verificationStatus in ['VERIFIED', 'PARTIALLY_VERIFIED', 'NEEDS_REVIEW', 'ARCHIVED']
+        && incoming().status in ['ACTIVE', 'DRAFT', 'ARCHIVED'] && isValidDateString(incoming().publishedDate)
+        && cmpOptDate(incoming(), 'effectiveDate') && incoming().createdByUid == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if cmpIsAdmin() && incoming().changeId == existing().changeId
+        && incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time && isValidHttpsUrl(incoming().officialSourceUrl);
+      allow delete: if false;
+    }
+
+    match /complianceAuditLogs/{auditId} {
+      allow get, list: if isVerifiedUser() && (existing().actorUid == request.auth.uid || cmpIsAdmin());
+      allow create: if isValidId(auditId) && isVerifiedUser() && incoming().auditId == auditId
+        && incoming().actorUid == request.auth.uid && cmpOptId(incoming(), 'businessId')
+        && cmpStr(incoming().action, 2, 80) && cmpStr(incoming().entityType, 2, 60)
+        && isValidId(incoming().entityId) && cmpStr(incoming().summary, 1, 300) && incoming().createdAt == request.time;
+      allow update, delete: if false;
+    }
   }
 }

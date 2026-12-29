@@ -15,7 +15,7 @@ test('firestore.rules enforces global default-deny catch-all', () => {
 
 test('every blueprint collection path has a matching security rule block', () => {
   const blueprintPaths = Object.keys(blueprint.firestore);
-  assert.equal(blueprintPaths.length, 35);
+  assert.equal(blueprintPaths.length, 78);
 
   const expectedSegments = [
     'match /test/{docId}',
@@ -53,6 +53,48 @@ test('every blueprint collection path has a matching security rule block', () =>
     'match /networkConnections/{connectionId}',
     'match /publicMentors/{mentorId}',
     'match /mentorshipBookings/{bookingId}',
+    'match /networkIndividualProfiles/{userId}',
+    'match /networkBusinessProfiles/{businessId}',
+    'match /networkConnectionRequests/{requestId}',
+    'match /networkBlocks/{blockId}',
+    'match /networkRelationshipNotes/{noteId}',
+    'match /networkConversations/{conversationId}',
+    'match /messages/{messageId}',
+    'match /networkTradeListings/{listingId}',
+    'match /networkCollaborations/{opportunityId}',
+    'match /networkReports/{reportId}',
+    'match /networkVerificationRecords/{recordId}',
+    'match /networkAuditLogs/{auditId}',
+    'match /mentorshipMentorProfiles/{mentorId}',
+    'match /mentorshipMenteeProfiles/{menteeId}',
+    'match /mentorshipVerificationRecords/{recordId}',
+    'match /mentorshipRequests/{requestId}',
+    'match /mentorshipRelationships/{relationshipId}',
+    'match /mentorshipSessions/{sessionId}',
+    'match /mentorshipActionPlans/{planId}',
+    'match /items/{itemId}',
+    'match /mentorshipProgrammes/{programmeId}',
+    'match /mentorshipProgrammeApplications/{applicationId}',
+    'match /mentorshipFeedback/{feedbackId}',
+    'match /mentorshipReports/{reportId}',
+    'match /mentorshipPrivateNotes/{noteId}',
+    'match /mentorshipSharedDocuments/{docId}',
+    'match /mentorshipAuditLogs/{auditId}',
+    'match /complianceProfiles/{profileId}',
+    'match /complianceRequirements/{requirementId}',
+    'match /compliancePortals/{portalId}',
+    'match /complianceAssessments/{assessmentId}',
+    'match /complianceChecklists/{checklistId}',
+    'match /complianceDocuments/{docId}',
+    'match /versions/{versionId}',
+    'match /accessLogs/{accessId}',
+    'match /complianceUploadSessions/{sessionId}',
+    'match /complianceStorageReconciliation/{jobId}',
+    'match /complianceRenewals/{renewalId}',
+    'match /complianceFilings/{filingId}',
+    'match /complianceDeadlines/{deadlineId}',
+    'match /complianceRegulatoryChanges/{changeId}',
+    'match /complianceAuditLogs/{auditId}',
   ];
 
   for (const segment of expectedSegments) {
@@ -169,3 +211,55 @@ test('Stage 18C hardening: activityLogs allows atomic invite-join logs bound to 
   assert.match(rulesText, /function isValidInviteJoinActivity\(businessId, data, memberData\)[\s\S]*?data\.action == 'MEMBER_JOINED'/);
   assert.match(rulesText, /function isAcceptedInviteForJoin\(businessId, inviteData\)[\s\S]*?inviteData\.status == 'ACCEPTED'/);
 });
+
+test('Phase 11 remediation: complianceDocuments, accessLogs, uploadSessions, and reconciliation enforce strict tenant isolation and membership parity', () => {
+  // Active user + operational business membership helper
+  assert.match(rulesText, /function cmpUserActive\(\)[\s\S]*?accountStatus == 'ACTIVE'/);
+  assert.match(
+    rulesText,
+    /function cmpCanReadDoc\(d\)[\s\S]*?isVerifiedUser\(\) && cmpUserActive\(\)[\s\S]*?d\.visibility == 'BUSINESS_MEMBERS'[\s\S]*?isBusinessOperational\(d\.get\('businessId', ''\)\)[\s\S]*?isActiveBusinessMember\(d\.get\('businessId', ''\)\)/,
+  );
+
+  // accessLogs must bind to an existing parent document, match parent.ownerUid, authorize reader, and restrict non-owner actions
+  const accessLogsBlock = rulesText.match(/match \/accessLogs\/\{accessId\}[\s\S]*?\n      \}/);
+  assert.ok(accessLogsBlock, 'accessLogs rule block missing');
+  const block = accessLogsBlock[0];
+  assert.match(block, /exists\(\/databases\/\$\(database\)\/documents\/complianceDocuments\/\$\(docId\)\)/);
+  assert.match(block, /incoming\(\)\.ownerUid == get\(\/databases\/\$\(database\)\/documents\/complianceDocuments\/\$\(docId\)\)\.data\.ownerUid/);
+  assert.match(block, /cmpCanReadDoc\(get\(\/databases\/\$\(database\)\/documents\/complianceDocuments\/\$\(docId\)\)\.data\)/);
+  assert.match(block, /incoming\(\)\.action in \['DOWNLOAD', 'PREVIEW', 'ISSUE_TICKET'\]/);
+  assert.match(block, /allow update, delete: if false;/);
+
+  // complianceUploadSessions & complianceStorageReconciliation enforce owner-only access and disallow hard deletes
+  const sessionsBlock = rulesText.match(/match \/complianceUploadSessions\/\{sessionId\}[\s\S]*?\n    \}/);
+  assert.ok(sessionsBlock, 'complianceUploadSessions rule block missing');
+  assert.match(sessionsBlock[0], /incoming\(\)\.status == 'PENDING'/);
+  assert.match(sessionsBlock[0], /existing\(\)\.status == 'PENDING'/);
+  assert.match(sessionsBlock[0], /allow delete: if false;/);
+
+  const reconBlock = rulesText.match(/match \/complianceStorageReconciliation\/\{jobId\}[\s\S]*?\n    \}/);
+  assert.ok(reconBlock, 'complianceStorageReconciliation rule block missing');
+  assert.match(reconBlock[0], /incoming\(\)\.status == 'PENDING_CLEANUP'/);
+  assert.match(reconBlock[0], /incoming\(\)\.status == 'RESOLVED'/);
+  assert.match(reconBlock[0], /allow delete: if false;/);
+
+  // Backblaze B2 migration compatibility: immutable versions allow BACKBLAZE_B2_S3 and legacy FIREBASE_STORAGE_REST
+  const versionsBlock = rulesText.match(/match \/versions\/\{versionId\}[\s\S]*?\n      \}/);
+  assert.ok(versionsBlock, 'versions rule block missing');
+  assert.match(
+    versionsBlock[0],
+    /incoming\(\)\.storageProvider in \['BACKBLAZE_B2_S3', 'FIREBASE_STORAGE_REST'\]/,
+  );
+  assert.match(versionsBlock[0], /allow update, delete: if false;/);
+  assert.deepEqual(blueprint.entities.ComplianceDocument.properties.storageProvider.enum, [
+    'BACKBLAZE_B2_S3',
+    'FIREBASE_STORAGE_REST',
+    'METADATA_ONLY',
+  ]);
+  assert.deepEqual(blueprint.entities.ComplianceDocumentVersion.properties.storageProvider.enum, [
+    'BACKBLAZE_B2_S3',
+    'FIREBASE_STORAGE_REST',
+  ]);
+});
+
+

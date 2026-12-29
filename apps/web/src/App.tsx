@@ -36,6 +36,7 @@ const SalesPage = lazy(() => import('./pages/app/SalesPage.tsx'));
 const ExpensesPage = lazy(() => import('./pages/app/ExpensesPage.tsx'));
 const CreditPage = lazy(() => import('./pages/app/CreditPage.tsx'));
 const PaperworkPage = lazy(() => import('./pages/app/PaperworkPage.tsx'));
+const CompliancePage = lazy(() => import('./pages/app/CompliancePage.tsx'));
 const CapitalPage = lazy(() => import('./pages/app/CapitalPage.tsx'));
 const MentorshipPage = lazy(() => import('./pages/app/MentorshipPage.tsx'));
 const NetworkPage = lazy(() => import('./pages/app/NetworkPage.tsx'));
@@ -44,6 +45,12 @@ const EstablishPage = lazy(() => import('./pages/app/EstablishPage.tsx'));
 const GrowPage = lazy(() => import('./pages/app/GrowPage.tsx'));
 const CoFounderPage = lazy(() => import('./pages/app/CoFounderPage.tsx'));
 const NotificationsPage = lazy(() => import('./pages/app/NotificationsPage.tsx'));
+const MarketsPage = lazy(() => import('./pages/app/MarketsPage.tsx'));
+const IntelligencePage = lazy(() => import('./pages/app/IntelligencePage.tsx'));
+const MonitoringPage = lazy(() => import('./pages/app/MonitoringPage.tsx'));
+const IndustryDirectoryPage = lazy(() => import('./pages/app/IndustryDirectoryPage.tsx'));
+const IdeaLabPage = lazy(() => import('./pages/app/IdeaLabPage.tsx'));
+const EdpPage = lazy(() => import('./pages/app/EdpPage.tsx'));
 const AdminConsolePage = lazy(() => import('./pages/app/AdminConsolePage.tsx'));
 
 const PLATFORM_PATHS = [
@@ -328,6 +335,16 @@ export default function App() {
                 }
               />
               <Route
+                path="/app/compliance"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <CompliancePage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/app/capital"
                 element={
                   <ProtectedRoute>
@@ -358,6 +375,16 @@ export default function App() {
                 }
               />
               <Route
+                path="/app/edp"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <EdpPage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
                 path="/app/team"
                 element={
                   <ProtectedRoute>
@@ -383,6 +410,56 @@ export default function App() {
                   <ProtectedRoute>
                     <WorkspaceLayout>
                       <NotificationsPage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/app/markets"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <MarketsPage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/app/intelligence"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <IntelligencePage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/app/monitoring"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <MonitoringPage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/app/industry-directory"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <IndustryDirectoryPage />
+                    </WorkspaceLayout>
+                  </ProtectedRoute>
+                }
+              />
+              <Route
+                path="/app/idea-lab"
+                element={
+                  <ProtectedRoute>
+                    <WorkspaceLayout>
+                      <IdeaLabPage />
                     </WorkspaceLayout>
                   </ProtectedRoute>
                 }
