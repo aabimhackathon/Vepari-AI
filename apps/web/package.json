@@ -16,7 +16,7 @@
     "@vepari/auth-contracts": "workspace:*",
     "@vepari/i18n-heritage": "workspace:*",
     "@vepari/statutory-rules": "workspace:*",
-    "@vitejs/plugin-react": "^6.1.1",
+    "@vitejs/plugin-react": "^6.4.0",
     "firebase": "^13.5.1",
     "lucide-react": "^0.546.0",
     "react": "^19.3.1",
