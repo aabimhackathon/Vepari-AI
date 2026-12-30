@@ -97,21 +97,33 @@ function createFakeFirestoreFetch({ failCommitPredicate = null } = {}) {
       const body = JSON.parse(String(init.body ?? '{}'));
       const basePrefix = urlStr.replace(':runQuery', '');
       const colId = body.structuredQuery?.from?.[0]?.collectionId;
-      const filter = body.structuredQuery?.where?.fieldFilter;
+      const where = body.structuredQuery?.where;
+      const filters = where?.fieldFilter
+        ? [where.fieldFilter]
+        : Array.isArray(where?.compositeFilter?.filters)
+          ? where.compositeFilter.filters.map((f) => f.fieldFilter).filter(Boolean)
+          : [];
       const prefix = `${basePrefix}/${colId}/`;
       const results = [];
       for (const [docName, doc] of docs.entries()) {
         if (!docName.includes(prefix.replace(/^https?:\/\/[^/]+\/v1\//, ''))) continue;
         const tail = docName.slice(docName.indexOf(`/${colId}/`) + colId.length + 2);
         if (tail.includes('/')) continue;
-        if (filter) {
+        if (filters.length > 0) {
           const decoded = decodeDocument(doc);
-          const fieldName = filter.field?.fieldPath;
-          const expected =
-            filter.value?.stringValue ??
-            filter.value?.booleanValue ??
-            (filter.value?.integerValue !== undefined ? Number(filter.value.integerValue) : undefined);
-          if (filter.op === 'EQUAL' && decoded[fieldName] !== expected) continue;
+          let matched = true;
+          for (const filter of filters) {
+            const fieldName = filter.field?.fieldPath;
+            const expected =
+              filter.value?.stringValue ??
+              filter.value?.booleanValue ??
+              (filter.value?.integerValue !== undefined ? Number(filter.value.integerValue) : undefined);
+            if (filter.op === 'EQUAL' && decoded[fieldName] !== expected) {
+              matched = false;
+              break;
+            }
+          }
+          if (!matched) continue;
         }
         results.push({ document: doc });
       }
@@ -2611,6 +2623,728 @@ test('Phase 11 Production API Routing Remediation: /api/compliance.ts entrypoint
   assert.ok(Array.isArray(reqsPayload.data) && reqsPayload.data.length > 0);
   assert.ok(reqsPayload.data.every((r) => r.countryCode === 'IN'));
 });
+
+// ---------------------------------------------------------------------------
+// Phase 11 Internal Functionality Completion Verification Tests (3A - 3N)
+// ---------------------------------------------------------------------------
+
+test('Phase 11 Completion (3A–3D): global 249-country registry, 36 India subdivisions, all 13 Indian portals, document catalog, and honest penalty provenance', async () => {
+  const fakeDb = createFakeFirestoreFetch();
+  const repo = new FirestoreRestComplianceRepository({ fetcher: fakeDb.fetcher });
+  const handler = makeVaultHandler({
+    store: repo,
+    storageAdapter: new FirebaseStorageRestAdapter({ bucket: 'test.firebasestorage.app', fetcher: createFakeStorageFetch().fetcher }),
+    ticketService: new DownloadTicketService(VALID_32B_SECRET),
+  });
+
+  // 1. Jurisdiction directory returns all 249 ISO countries + all 36 India states/UTs
+  const jurRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/jurisdictions?countryCode=IN',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    jurRes,
+  );
+  assert.equal(jurRes.statusCode, 200);
+  const jur = JSON.parse(jurRes.body).data;
+  assert.equal(jur.totalCountriesSupported, 249);
+  assert.equal(jur.selectedCountryCode, 'IN');
+  assert.equal(jur.subdivisions.length, 36);
+  assert.ok(jur.subdivisions.some((s) => s.code === 'IN-MH' && /Maharashtra/i.test(s.name)));
+
+  // 2. All 13 required Indian government portals exist with verified HTTPS links, purpose, prerequisites
+  const prtRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/portals?countryCode=IN',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    prtRes,
+  );
+  assert.equal(prtRes.statusCode, 200);
+  const inPortals = JSON.parse(prtRes.body).data;
+  assert.ok(inPortals.length >= 13, `Expected >= 13 Indian portals, got ${inPortals.length}`);
+  const portalNames = inPortals.map((p) => `${p.portalId} ${p.name} ${p.officialUrl}`).join(' | ');
+  for (const requiredPortal of [
+    'mca.gov.in',
+    'gst.gov.in',
+    'incometax.gov.in',
+    'udyamregistration.gov.in',
+    'foscos.fssai.gov.in',
+    'epfindia.gov.in',
+    'esic.gov.in',
+    'dgft.gov.in',
+    'ipindia.gov.in',
+    'startupindia.gov.in',
+    'shramsuvidha.gov.in',
+    'gem.gov.in',
+    'nsws.gov.in',
+  ]) {
+    assert.ok(portalNames.includes(requiredPortal), `Missing required Indian portal: ${requiredPortal}`);
+  }
+  for (const p of inPortals) {
+    assert.match(p.officialUrl, /^https:\/\//);
+    assert.ok(typeof p.purpose === 'string' && p.purpose.length > 10);
+    assert.ok(Array.isArray(p.prerequisites) && p.prerequisites.length > 0);
+  }
+
+  // 3. Curated requirements carry effectiveDate, deadline/renewal rules, versionHistory, and honest UNAVAILABLE penalty provenance
+  const reqRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/requirements?countryCode=IN',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    reqRes,
+  );
+  assert.equal(reqRes.statusCode, 200);
+  const inReqs = JSON.parse(reqRes.body).data;
+  assert.ok(inReqs.length >= 14);
+  for (const r of inReqs) {
+    assert.equal(r.penaltyProvenance, 'UNAVAILABLE');
+    assert.ok(typeof r.deadlineRule === 'string' && r.deadlineRule.length > 5);
+    assert.ok(Array.isArray(r.versionHistory) && r.versionHistory.length >= 1);
+  }
+
+  // 4. Document preparation catalogue returns structured guides and non-legal template outlines
+  const catRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/document-catalog?countryCode=IN',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    catRes,
+  );
+  assert.equal(catRes.statusCode, 200);
+  const catalog = JSON.parse(catRes.body).data;
+  assert.ok(catalog.length >= 5);
+  assert.ok(catalog.every((t) => t.preparationInstructions.length > 0 && t.templateOutline.length > 0));
+});
+
+test('Phase 11 Completion (3B, 3E, 3F, 3G): profile versioning, deterministic applicability recalculation, checklist lifecycle/archive, and metadata vault', async () => {
+  const fakeDb = createFakeFirestoreFetch();
+  const repo = new FirestoreRestComplianceRepository({ fetcher: fakeDb.fetcher });
+  const handler = makeVaultHandler({
+    store: repo,
+    storageAdapter: new FirebaseStorageRestAdapter({ bucket: 'test.firebasestorage.app', fetcher: createFakeStorageFetch().fetcher }),
+    ticketService: new DownloadTicketService(VALID_32B_SECRET),
+  });
+
+  // 1. Create profile v1 (missing subdivision, solo founder, no food/export flags)
+  const createProfRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/profiles',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        businessName: 'Kaveri Crafts',
+        countryCode: 'IN',
+        jurisdiction: 'India — National',
+        entityType: 'SOLE_PROPRIETORSHIP',
+        lifecycleStage: 'PRE_REGISTRATION',
+        employeeBand: 'SOLO',
+        annualTurnoverBand: 'UNDER_20L',
+        currencyCode: 'INR',
+        flags: ['MSME_ELIGIBILITY'],
+      },
+    }),
+    createProfRes,
+  );
+  assert.equal(createProfRes.statusCode, 200);
+  const profV1 = JSON.parse(createProfRes.body).data;
+  assert.equal(profV1.versionNumber, 1);
+
+  // Assess v1 -> flags missing state subdivision & marks food/export/company requirements NOT_APPLICABLE
+  const assessV1Res = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: `/api/compliance/profiles/${profV1.profileId}/assess`,
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    assessV1Res,
+  );
+  assert.equal(assessV1Res.statusCode, 201);
+  const assessV1 = JSON.parse(assessV1Res.body).data;
+  assert.ok(assessV1.missingInformation.some((m) => /state|subdivision/i.test(m)));
+  assert.ok(assessV1.notApplicableMatches.some((m) => m.requirementId === 'in_mca_incorporation'));
+  assert.equal(
+    assessV1.matches.find((m) => m.requirementId === 'in_fssai_licence')?.applicability,
+    'CONDITIONAL_CHECK_REQUIRED',
+  );
+
+  // 2. Update same profile -> v2 with IN-MH subdivision, food + export flags, existing registrations
+  const updateProfRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/profiles',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        profileId: profV1.profileId,
+        businessName: 'Kaveri Gourmet Exports Pvt Ltd',
+        countryCode: 'IN',
+        jurisdiction: 'Maharashtra, India',
+        subdivisionCode: 'IN-MH',
+        localJurisdiction: 'Pune Municipal Corporation',
+        operatingJurisdictions: ['Maharashtra', 'Gujarat'],
+        entityType: 'PRIVATE_LIMITED',
+        lifecycleStage: 'EARLY_OPERATION',
+        businessActivity: 'Packaged food manufacturing and export',
+        industryLabels: ['Food Processing', 'Exports'],
+        employeeBand: 'SMALL_10_49',
+        annualTurnoverBand: 'BETWEEN_1CR_5CR',
+        currencyCode: 'INR',
+        flags: ['MSME_ELIGIBILITY', 'FOOD_BUSINESS', 'EXPORTER', 'HAS_EMPLOYEES'],
+        existingRegistrations: ['PAN', 'Udyam'],
+      },
+    }),
+    updateProfRes,
+  );
+  assert.equal(updateProfRes.statusCode, 200);
+  const profV2 = JSON.parse(updateProfRes.body).data;
+  assert.equal(profV2.versionNumber, 2);
+
+  // Verify immutable profile version history (2 snapshots) and cross-tenant isolation (Bob -> 403)
+  const versRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: `/api/compliance/profiles/${profV1.profileId}/versions`,
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    versRes,
+  );
+  assert.equal(versRes.statusCode, 200);
+  const versions = JSON.parse(versRes.body).data;
+  assert.equal(versions.length, 2);
+
+  const bobVersRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: `/api/compliance/profiles/${profV1.profileId}/versions`,
+      headers: { authorization: 'Bearer valid-bob' },
+    }),
+    bobVersRes,
+  );
+  assert.equal(bobVersRes.statusCode, 403);
+
+  // Re-assess v2 -> FSSAI & DGFT IEC move into LIKELY_APPLICABLE with triggeredByInputs
+  const assessV2Res = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: `/api/compliance/profiles/${profV1.profileId}/assess`,
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    assessV2Res,
+  );
+  assert.equal(assessV2Res.statusCode, 201);
+  const assessV2 = JSON.parse(assessV2Res.body).data;
+  const fssaiMatch = assessV2.matches.find((m) => m.requirementId === 'in_fssai_licence');
+  assert.equal(fssaiMatch?.applicability, 'LIKELY_APPLICABLE');
+  assert.ok(Array.isArray(fssaiMatch?.triggeredByInputs) && fssaiMatch.triggeredByInputs.length > 0);
+
+  // 3. Dynamic checklist generation -> custom item -> assignee/evidence/doc link -> archive/restore
+  const chkRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/checklists',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        profileId: profV1.profileId,
+        title: 'Kaveri Export Readiness',
+        countryCode: 'IN',
+        includeConditional: true,
+      },
+    }),
+    chkRes,
+  );
+  assert.equal(chkRes.statusCode, 201);
+  const createdChk = JSON.parse(chkRes.body).data;
+  assert.ok(createdChk.items.some((i) => Array.isArray(i.requiredDocuments) && i.requiredDocuments.length > 0));
+
+  // Metadata vault record linked to checklist
+  const docRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/documents',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        title: 'Premises Rent NOC',
+        category: 'LICENCE',
+        fileName: 'premises-noc.pdf',
+        mimeType: 'application/pdf',
+        fileSizeBytes: 120000,
+        checklistId: createdChk.checklist.checklistId,
+        renewalRequired: true,
+        preparationNotes: 'Notarised landlord NOC + latest utility bill.',
+        visibility: 'PRIVATE',
+      },
+    }),
+    docRes,
+  );
+  assert.equal(docRes.statusCode, 201);
+  const doc = JSON.parse(docRes.body).data;
+  assert.equal(doc.storageProvider, 'METADATA_ONLY');
+  assert.equal(doc.renewalRequired, true);
+
+  // Update checklist item with READY_TO_FILE -> COMPLETED, assignee, evidence, linkedDocId
+  const patchItemRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/checklists/${createdChk.checklist.checklistId}/items/${createdChk.items[0].itemId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        status: 'COMPLETED',
+        assigneeName: 'Ananya Rao',
+        completionEvidence: 'Verified against official portal acknowledgement',
+        linkedDocId: doc.docId,
+      },
+    }),
+    patchItemRes,
+  );
+  assert.equal(patchItemRes.statusCode, 200);
+  const patchedItem = JSON.parse(patchItemRes.body).data;
+  assert.equal(patchedItem.item.assigneeName, 'Ananya Rao');
+  assert.equal(patchedItem.item.linkedDocId, doc.docId);
+  assert.equal(patchedItem.checklist.completedItems, 1);
+
+  // Archive and restore checklist + tenant isolation check
+  const bobArchiveChk = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/checklists/${createdChk.checklist.checklistId}`,
+      headers: { authorization: 'Bearer valid-bob' },
+      body: { status: 'ARCHIVED' },
+    }),
+    bobArchiveChk,
+  );
+  assert.equal(bobArchiveChk.statusCode, 403);
+
+  const archiveChkRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/checklists/${createdChk.checklist.checklistId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: { status: 'ARCHIVED' },
+    }),
+    archiveChkRes,
+  );
+  assert.equal(archiveChkRes.statusCode, 200);
+  assert.equal(JSON.parse(archiveChkRes.body).data.status, 'ARCHIVED');
+});
+
+test('Phase 11 Completion (3H, 3I, 3J): renewals history + persisted in-app notifications, filings REJECTED + statusHistory, and recurring calendar deadlines', async () => {
+  const fakeDb = createFakeFirestoreFetch();
+  const repo = new FirestoreRestComplianceRepository({ fetcher: fakeDb.fetcher });
+  const handler = makeVaultHandler({
+    store: repo,
+    storageAdapter: new FirebaseStorageRestAdapter({ bucket: 'test.firebasestorage.app', fetcher: createFakeStorageFetch().fetcher }),
+    ticketService: new DownloadTicketService(VALID_32B_SECRET),
+  });
+
+  // 1. Renewal creation (due soon triggers persisted in-app notification) + mark RENEWED appends renewalHistory
+  const renCreateRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/renewals',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        category: 'LICENCE_RENEWAL',
+        title: 'FSSAI State Licence',
+        expiryDate: '2026-12-30',
+        reminderDaysBefore: 60,
+        reminderScheduleDays: [60, 30, 7],
+        checklistSteps: ['Check fee schedule on FoSCoS', 'Upload annual return'],
+      },
+    }),
+    renCreateRes,
+  );
+  assert.equal(renCreateRes.statusCode, 201);
+  const ren = JSON.parse(renCreateRes.body).data;
+  assert.equal(ren.category, 'LICENCE_RENEWAL');
+  assert.deepEqual(ren.reminderScheduleDays, [60, 30, 7]);
+
+  const renRenewedRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/renewals/${ren.renewalId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        status: 'RENEWED',
+        expiryDate: '2027-12-30',
+        renewalNote: 'Renewed via FoSCoS ref #2026-998',
+      },
+    }),
+    renRenewedRes,
+  );
+  assert.equal(renRenewedRes.statusCode, 200);
+  const renewed = JSON.parse(renRenewedRes.body).data;
+  assert.equal(renewed.status, 'RENEWED');
+  assert.equal(renewed.renewalHistory.length, 1);
+  assert.equal(renewed.renewalHistory[0].previousExpiryDate, '2026-12-30');
+  assert.equal(renewed.renewalHistory[0].nextExpiryDate, '2027-12-30');
+
+  // 2. Filing application -> REJECTED with rejectionReason -> statusHistory recorded + notification persisted
+  const filRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/filings',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        recordType: 'APPLICATION',
+        filingCategory: 'FOOD_SAFETY',
+        title: 'FSSAI Modification Application',
+        authorityName: 'FSSAI',
+        portalUrl: 'https://foscos.fssai.gov.in/',
+        followUpDate: '2027-01-10',
+        expectedResponseDate: '2027-01-20',
+        requiredDocuments: ['Layout Plan', 'Water Test Report'],
+        status: 'SUBMITTED_BY_USER',
+        referenceNumber: 'FOSCOS-2026-77',
+      },
+    }),
+    filRes,
+  );
+  assert.equal(filRes.statusCode, 201);
+  const fil = JSON.parse(filRes.body).data;
+  assert.equal(fil.recordType, 'APPLICATION');
+  assert.equal(fil.statusHistory.length, 1);
+
+  const filRejRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/filings/${fil.filingId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        status: 'REJECTED',
+        rejectionReason: 'Updated water test report older than 6 months.',
+        statusNote: 'Need fresh NABL lab report',
+      },
+    }),
+    filRejRes,
+  );
+  assert.equal(filRejRes.statusCode, 200);
+  const filRej = JSON.parse(filRejRes.body).data;
+  assert.equal(filRej.status, 'REJECTED');
+  assert.equal(filRej.statusHistory.length, 2);
+  assert.match(filRej.rejectionReason, /water test report/i);
+
+  // 3. Recurring monthly deadline auto-spawns next occurrence when COMPLETED
+  const ddlRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/deadlines',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        title: 'GSTR-3B Monthly Filing',
+        dueDate: '2027-01-31',
+        category: 'TAX',
+        priority: 'HIGH',
+        recurrence: 'MONTHLY',
+        reminderDaysBefore: 5,
+      },
+    }),
+    ddlRes,
+  );
+  assert.equal(ddlRes.statusCode, 201);
+  const ddl = JSON.parse(ddlRes.body).data;
+
+  const completeDdlRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/deadlines/${ddl.deadlineId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: { status: 'COMPLETED' },
+    }),
+    completeDdlRes,
+  );
+  assert.equal(completeDdlRes.statusCode, 200);
+  const completedDdl = JSON.parse(completeDdlRes.body).data;
+  assert.equal(completedDdl.status, 'COMPLETED');
+  assert.ok(completedDdl.completedAt);
+  assert.ok(completedDdl.nextRecurringDeadline);
+  // UTC month-end clamp: Jan 31 -> Feb 28, 2027
+  assert.equal(completedDdl.nextRecurringDeadline.dueDate, '2027-02-28');
+
+  // 4. Persisted in-app notifications list, read/dismiss update, and Bob tenant isolation (403)
+  const ntfListRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/notifications',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    ntfListRes,
+  );
+  assert.equal(ntfListRes.statusCode, 200);
+  const ntfs = JSON.parse(ntfListRes.body).data;
+  assert.ok(ntfs.length >= 2);
+  assert.ok(ntfs.every((n) => n.deliveryChannel === 'IN_APP_ONLY'));
+
+  const bobNtfPatch = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/notifications/${ntfs[0].notificationId}`,
+      headers: { authorization: 'Bearer valid-bob' },
+      body: { read: true },
+    }),
+    bobNtfPatch,
+  );
+  assert.equal(bobNtfPatch.statusCode, 403);
+
+  const aliceNtfPatch = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/notifications/${ntfs[0].notificationId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: { read: true, dismissed: true },
+    }),
+    aliceNtfPatch,
+  );
+  assert.equal(aliceNtfPatch.statusCode, 200);
+  assert.equal(JSON.parse(aliceNtfPatch.body).data.read, true);
+  assert.equal(JSON.parse(aliceNtfPatch.body).data.dismissed, true);
+});
+
+test('Phase 11 Completion (3K, 3L, 3M, 3N): regulatory change relevance & review, referrals directory (zero fake practitioners) & tracker, profile-aware AI helper, and 12-tab UI hygiene', async () => {
+  const fakeDb = createFakeFirestoreFetch();
+  const repo = new FirestoreRestComplianceRepository({ fetcher: fakeDb.fetcher });
+  const handler = makeVaultHandler({
+    store: repo,
+    storageAdapter: new FirebaseStorageRestAdapter({ bucket: 'test.firebasestorage.app', fetcher: createFakeStorageFetch().fetcher }),
+    ticketService: new DownloadTicketService(VALID_32B_SECRET),
+  });
+
+  // Create Alice's profile
+  const profRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/profiles',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        businessName: 'Narmada Agro Pvt Ltd',
+        countryCode: 'IN',
+        jurisdiction: 'Gujarat, India',
+        subdivisionCode: 'IN-GJ',
+        entityType: 'PRIVATE_LIMITED',
+        lifecycleStage: 'GROWTH',
+        employeeBand: 'SMALL_10_49',
+        annualTurnoverBand: 'BETWEEN_1CR_5CR',
+        currencyCode: 'INR',
+        flags: ['FOOD_BUSINESS', 'TAXABLE_SUPPLIES'],
+      },
+    }),
+    profRes,
+  );
+  const profile = JSON.parse(profRes.body).data;
+
+  // 1. Assessed regulatory changes with Phase 03 portals + persisted per-user review
+  const chgRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: `/api/compliance/regulatory-changes/assessed?countryCode=IN&profileId=${profile.profileId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    chgRes,
+  );
+  assert.equal(chgRes.statusCode, 200);
+  const chgData = JSON.parse(chgRes.body).data;
+  assert.ok(chgData.changes.length >= 3);
+  assert.ok(chgData.phase03PolicyPortals.length > 0);
+  assert.match(chgData.monitoringFeedDisclosure, /deferred/i);
+  assert.ok(chgData.changes.some((c) => c.businessRelevance === 'HIGH'));
+
+  const targetChangeId = chgData.changes[0].changeId;
+  const revRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: `/api/compliance/regulatory-changes/${targetChangeId}/review`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: { reviewStatus: 'UNDER_REVIEW', impactNotes: 'Reviewing with finance team before next filing.' },
+    }),
+    revRes,
+  );
+  assert.equal(revRes.statusCode, 200);
+  assert.equal(JSON.parse(revRes.body).data.reviewStatus, 'UNDER_REVIEW');
+
+  // Re-fetch confirms review persisted for Alice and NOT leaked to Bob
+  const chgReloadAlice = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/regulatory-changes/assessed?countryCode=IN',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    chgReloadAlice,
+  );
+  const aliceReviewed = JSON.parse(chgReloadAlice.body).data.changes.find((c) => c.changeId === targetChangeId);
+  assert.equal(aliceReviewed.reviewStatus, 'UNDER_REVIEW');
+
+  const chgReloadBob = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/regulatory-changes/assessed?countryCode=IN',
+      headers: { authorization: 'Bearer valid-bob' },
+    }),
+    chgReloadBob,
+  );
+  const bobReviewed = JSON.parse(chgReloadBob.body).data.changes.find((c) => c.changeId === targetChangeId);
+  assert.equal(bobReviewed.reviewStatus, 'NEW');
+
+  // 2. Referral directory (zero fake practitioners, real Phase 09 & Phase 10 data) + referral lifecycle & tenant isolation
+  const dirRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'GET',
+      url: '/api/compliance/referrals/directory',
+      headers: { authorization: 'Bearer valid-alice' },
+    }),
+    dirRes,
+  );
+  assert.equal(dirRes.statusCode, 200);
+  const refDir = JSON.parse(dirRes.body).data;
+  assert.equal(refDir.externalVerificationStatus, 'DEFERRED_NOT_CONFIGURED');
+  assert.ok(refDir.professionalCategories.length >= 6);
+  assert.ok(refDir.curatedNetworkOrganisations.length > 0);
+  assert.ok(refDir.mentorshipCategories.length > 0);
+
+  const createRefRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/referrals',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: {
+        category: 'CHARTERED_ACCOUNTANT',
+        contactName: 'Independent GST Consultant (User Contact)',
+        connectionSource: 'USER_RECORDED',
+        verificationStatus: 'USER_RECORDED',
+        status: 'REQUESTED',
+        followUpDate: '2027-01-15',
+        notes: 'Quarterly GST reconciliation query',
+      },
+    }),
+    createRefRes,
+  );
+  assert.equal(createRefRes.statusCode, 201);
+  const referral = JSON.parse(createRefRes.body).data;
+
+  const bobRefPatch = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/referrals/${referral.referralId}`,
+      headers: { authorization: 'Bearer valid-bob' },
+      body: { status: 'CONNECTED' },
+    }),
+    bobRefPatch,
+  );
+  assert.equal(bobRefPatch.statusCode, 403);
+
+  const aliceRefPatch = makeRes();
+  await handler(
+    makeReq({
+      method: 'PATCH',
+      url: `/api/compliance/referrals/${referral.referralId}`,
+      headers: { authorization: 'Bearer valid-alice' },
+      body: { status: 'CONNECTED', statusNote: 'Initial call scheduled' },
+    }),
+    aliceRefPatch,
+  );
+  assert.equal(aliceRefPatch.statusCode, 200);
+  assert.equal(JSON.parse(aliceRefPatch.body).data.statusHistory.length, 2);
+
+  // 3. Profile-aware deterministic AI compliance assistance + cross-tenant profileId protection
+  const bobAiRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/ai-assist',
+      headers: { authorization: 'Bearer valid-bob' },
+      body: { prompt: 'Explain my GST and FSSAI steps', profileId: profile.profileId },
+    }),
+    bobAiRes,
+  );
+  assert.equal(bobAiRes.statusCode, 403);
+
+  const aliceAiRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'POST',
+      url: '/api/compliance/ai-assist',
+      headers: { authorization: 'Bearer valid-alice' },
+      body: { prompt: 'Explain my GST and FSSAI filing steps', profileId: profile.profileId },
+    }),
+    aliceAiRes,
+  );
+  assert.equal(aliceAiRes.statusCode, 200);
+  const aiData = JSON.parse(aliceAiRes.body).data;
+  assert.equal(aiData.liveGenerativeAiStatus, 'UNAVAILABLE_NOT_CONFIGURED');
+  assert.equal(aiData.profileContextUsed.profileId, profile.profileId);
+  assert.ok(aiData.applicabilityExplanations.length > 0);
+  assert.ok(aiData.filingProcessSummary.length >= 4);
+  assert.match(aiData.verifiedVsUnverifiedNotice, /UNAVAILABLE/);
+  assert.match(aiData.disclaimer, /does NOT provide legal advice/i);
+
+  // 4. Static UI verification: all 12 workspace tabs, deferred B2 disclosure, no unsafe DOM patterns
+  const helpersSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/web/src/components/compliance/complianceUiHelpers.ts'),
+    'utf8',
+  );
+  for (const tabId of [
+    'overview',
+    'profile',
+    'requirements',
+    'checklists',
+    'vault',
+    'renewals',
+    'portals',
+    'filings',
+    'calendar',
+    'changes',
+    'referrals',
+    'assistance',
+  ]) {
+    assert.match(helpersSrc, new RegExp(`id:\\s*'${tabId}'`), `Missing compliance workspace tab: ${tabId}`);
+  }
+  const complianceUiFiles = fs.readdirSync(path.join(ROOT, 'apps/web/src/components/compliance'));
+  for (const file of complianceUiFiles) {
+    const content = fs.readFileSync(path.join(ROOT, 'apps/web/src/components/compliance', file), 'utf8');
+    assert.doesNotMatch(content, /window\.alert|window\.confirm|dangerouslySetInnerHTML/);
+  }
+  const vaultPanelSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/web/src/components/compliance/ComplianceChecklistsAndVaultPanels.tsx'),
+    'utf8',
+  );
+  assert.match(vaultPanelSrc, /External Binary Storage Transfer \(Backblaze B2\) Deferred/);
+});
+
 
 
 

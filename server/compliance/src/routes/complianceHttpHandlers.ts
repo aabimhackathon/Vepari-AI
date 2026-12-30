@@ -227,6 +227,16 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
         return;
       }
 
+      if (method === 'GET' && routePath === 'jurisdictions') {
+        sendJson(res, 200, { data: service.getJurisdictionDirectory(countryParam) }, corsOrigin);
+        return;
+      }
+
+      if (method === 'GET' && routePath === 'document-catalog') {
+        sendJson(res, 200, { data: service.listDocumentCatalog(countryParam) }, corsOrigin);
+        return;
+      }
+
       if (method === 'GET' && routePath === 'requirements') {
         const data = await service.listRequirements(countryParam, idToken);
         sendJson(res, 200, { data }, corsOrigin);
@@ -253,6 +263,30 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
 
       if (method === 'GET' && routePath === 'regulatory-changes') {
         const data = await service.listRegulatoryChanges(countryParam, idToken);
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+      if (method === 'GET' && routePath === 'regulatory-changes/assessed') {
+        const profileIdParam = url.searchParams.get('profileId') ?? undefined;
+        const validatedProfileId = profileIdParam ? assertValidId(profileIdParam, 'profileId') : undefined;
+        const data = await service.listRegulatoryChangesAssessed(
+          caller,
+          idToken,
+          countryParam,
+          validatedProfileId,
+        );
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+      if (
+        method === 'POST' &&
+        parts.length === 3 &&
+        parts[0] === 'regulatory-changes' &&
+        parts[2] === 'review'
+      ) {
+        const changeId = assertValidId(parts[1], 'changeId');
+        const body = await readJsonBody(req);
+        const data = await service.saveRegulatoryChangeReview(caller, idToken, changeId, body);
         sendJson(res, 200, { data }, corsOrigin);
         return;
       }
@@ -286,6 +320,12 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
         sendJson(res, 201, { data }, corsOrigin);
         return;
       }
+      if (method === 'GET' && parts.length === 3 && parts[0] === 'profiles' && parts[2] === 'versions') {
+        const profileId = assertValidId(parts[1], 'profileId');
+        const data = await service.listProfileVersions(caller, idToken, profileId);
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
 
       if (method === 'GET' && routePath === 'checklists') {
         const data = await service.listChecklists(caller, idToken);
@@ -296,6 +336,13 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
         const body = await readJsonBody(req);
         const data = await service.createChecklistFromProfile(caller, idToken, body);
         sendJson(res, 201, { data }, corsOrigin);
+        return;
+      }
+      if (method === 'PATCH' && parts.length === 2 && parts[0] === 'checklists') {
+        const checklistId = assertValidId(parts[1], 'checklistId');
+        const body = await readJsonBody(req);
+        const data = await service.updateChecklist(caller, idToken, checklistId, body);
+        sendJson(res, 200, { data }, corsOrigin);
         return;
       }
       if (method === 'GET' && parts.length === 3 && parts[0] === 'checklists' && parts[2] === 'items') {
@@ -545,6 +592,42 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
         return;
       }
 
+      if (method === 'GET' && routePath === 'notifications') {
+        const data = await service.listNotifications(caller, idToken);
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+      if (method === 'PATCH' && parts.length === 2 && parts[0] === 'notifications') {
+        const notificationId = assertValidId(parts[1], 'notificationId');
+        const body = await readJsonBody(req);
+        const data = await service.updateNotification(caller, idToken, notificationId, body);
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+
+      if (method === 'GET' && routePath === 'referrals/directory') {
+        sendJson(res, 200, { data: service.getReferralDirectory() }, corsOrigin);
+        return;
+      }
+      if (method === 'GET' && routePath === 'referrals') {
+        const data = await service.listReferrals(caller, idToken);
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+      if (method === 'POST' && routePath === 'referrals') {
+        const body = await readJsonBody(req);
+        const data = await service.createReferral(caller, idToken, body);
+        sendJson(res, 201, { data }, corsOrigin);
+        return;
+      }
+      if (method === 'PATCH' && parts.length === 2 && parts[0] === 'referrals') {
+        const referralId = assertValidId(parts[1], 'referralId');
+        const body = await readJsonBody(req);
+        const data = await service.updateReferral(caller, idToken, referralId, body);
+        sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+
       if (method === 'GET' && routePath === 'audit-logs') {
         const data = await service.listAuditLogs(caller, idToken);
         sendJson(res, 200, { data }, corsOrigin);
@@ -553,7 +636,7 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
 
       if (method === 'POST' && routePath === 'ai-assist') {
         const body = await readJsonBody(req);
-        const data = await service.getAiPreparationAssistance(idToken, body);
+        const data = await service.getAiPreparationAssistance(idToken, body, caller);
         sendJson(res, 200, { data }, corsOrigin);
         return;
       }

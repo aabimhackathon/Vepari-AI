@@ -15,7 +15,7 @@ test('firestore.rules enforces global default-deny catch-all', () => {
 
 test('every blueprint collection path has a matching security rule block', () => {
   const blueprintPaths = Object.keys(blueprint.firestore);
-  assert.equal(blueprintPaths.length, 78);
+  assert.equal(blueprintPaths.length, 82);
 
   const expectedSegments = [
     'match /test/{docId}',
@@ -95,6 +95,10 @@ test('every blueprint collection path has a matching security rule block', () =>
     'match /complianceDeadlines/{deadlineId}',
     'match /complianceRegulatoryChanges/{changeId}',
     'match /complianceAuditLogs/{auditId}',
+    'match /complianceProfileVersions/{versionId}',
+    'match /complianceChangeReviews/{reviewId}',
+    'match /complianceNotifications/{notificationId}',
+    'match /complianceReferrals/{referralId}',
   ];
 
   for (const segment of expectedSegments) {

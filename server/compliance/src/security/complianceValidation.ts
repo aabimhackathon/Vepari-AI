@@ -7,21 +7,28 @@ import type {
   ComplianceCategory,
   ComplianceChecklistItemStatus,
   ComplianceDeadlineCategory,
+  ComplianceDeadlineRecurrence,
   ComplianceDeadlineStatus,
   ComplianceDocumentCategory,
   ComplianceDocumentStatus,
   ComplianceDocumentVisibility,
   ComplianceEmployeeBand,
   ComplianceEntityType,
+  ComplianceFilingRecordType,
   ComplianceFilingStatus,
   ComplianceFrequency,
   ComplianceLifecycleStage,
   CompliancePriority,
   ComplianceProvenanceType,
   ComplianceRecordStatus,
+  ComplianceReferralSource,
+  ComplianceReferralStatus,
+  ComplianceReferralVerificationStatus,
+  ComplianceRenewalCategory,
   ComplianceRenewalStatus,
   ComplianceTurnoverBand,
   ComplianceVerificationStatus,
+  RegulatoryChangeReviewStatus,
   RegulatoryChangeSeverity,
 } from '../contracts/types.js';
 import {
@@ -153,6 +160,12 @@ const DOC_STATUSES = new Set<ComplianceDocumentStatus>([
   'ARCHIVED',
 ]);
 
+const RENEWAL_CATEGORIES = new Set<ComplianceRenewalCategory>([
+  'DOCUMENT_EXPIRY',
+  'LICENCE_RENEWAL',
+  'REGISTRATION_RENEWAL',
+]);
+
 const RENEWAL_STATUSES = new Set<ComplianceRenewalStatus>([
   'UPCOMING',
   'DUE_SOON',
@@ -162,12 +175,15 @@ const RENEWAL_STATUSES = new Set<ComplianceRenewalStatus>([
   'DISMISSED',
 ]);
 
+const FILING_RECORD_TYPES = new Set<ComplianceFilingRecordType>(['FILING', 'APPLICATION']);
+
 const FILING_STATUSES = new Set<ComplianceFilingStatus>([
   'DRAFT',
   'PREPARING',
   'READY_TO_FILE',
   'SUBMITTED_BY_USER',
   'ACKNOWLEDGED',
+  'REJECTED',
   'CLOSED',
   'CANCELLED',
 ]);
@@ -197,7 +213,43 @@ const DEADLINE_STATUSES = new Set<ComplianceDeadlineStatus>([
   'DISMISSED',
 ]);
 
+const DEADLINE_RECURRENCES = new Set<ComplianceDeadlineRecurrence>([
+  'NONE',
+  'MONTHLY',
+  'QUARTERLY',
+  'HALF_YEARLY',
+  'ANNUAL',
+]);
+
 const SEVERITIES = new Set<RegulatoryChangeSeverity>(['INFO', 'ACTION_NEEDED', 'HIGH_IMPACT']);
+
+const CHANGE_REVIEW_STATUSES = new Set<RegulatoryChangeReviewStatus>([
+  'NEW',
+  'UNDER_REVIEW',
+  'ACKNOWLEDGED',
+  'NOT_APPLICABLE',
+]);
+
+const REFERRAL_STATUSES = new Set<ComplianceReferralStatus>([
+  'DRAFT',
+  'REQUESTED',
+  'CONNECTED',
+  'ENGAGED',
+  'COMPLETED',
+  'CLOSED',
+]);
+
+const REFERRAL_SOURCES = new Set<ComplianceReferralSource>([
+  'PHASE_09_NETWORK',
+  'PHASE_10_MENTORSHIP',
+  'USER_RECORDED',
+]);
+
+const REFERRAL_VERIFICATION_STATUSES = new Set<ComplianceReferralVerificationStatus>([
+  'CURATED_INSTITUTION',
+  'USER_RECORDED',
+  'UNVERIFIED',
+]);
 
 function assertObject(raw: unknown): Record<string, unknown> {
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
@@ -275,6 +327,22 @@ function assertCurrency(raw: unknown): string {
   return code;
 }
 
+function sanitizeReminderSchedule(raw: unknown): number[] {
+  if (!Array.isArray(raw)) return [];
+  const unique = new Set<number>();
+  for (const val of raw.slice(0, 6)) {
+    const n = Number(val);
+    if (!Number.isInteger(n) || n < 1 || n > 365) {
+      throw new ComplianceError(
+        { code: 'VALIDATION_ERROR', message: 'reminderScheduleDays entries must be integers between 1 and 365.', field: 'reminderScheduleDays' },
+        400,
+      );
+    }
+    unique.add(n);
+  }
+  return Array.from(unique).sort((a, b) => b - a);
+}
+
 export function validateProfileInput(raw: unknown) {
   const obj = assertObject(raw);
   assertAllowedKeys(obj, [
@@ -283,19 +351,51 @@ export function validateProfileInput(raw: unknown) {
     'businessName',
     'countryCode',
     'jurisdiction',
+    'subdivisionCode',
+    'localJurisdiction',
+    'operatingJurisdictions',
     'entityType',
     'lifecycleStage',
     'sectorCode',
+    'businessActivity',
     'industryLabels',
     'employeeBand',
     'annualTurnoverBand',
     'currencyCode',
     'flags',
+    'existingRegistrations',
   ]);
 
   const businessId =
     obj.businessId !== undefined && obj.businessId !== ''
       ? assertValidId(obj.businessId, 'businessId')
+      : undefined;
+
+  const subdivisionCode =
+    obj.subdivisionCode !== undefined && obj.subdivisionCode !== ''
+      ? sanitizePlainText(obj.subdivisionCode, 16).toUpperCase()
+      : undefined;
+
+  const localJurisdiction =
+    obj.localJurisdiction !== undefined && obj.localJurisdiction !== ''
+      ? sanitizePlainText(obj.localJurisdiction, 120)
+      : undefined;
+
+  const businessActivity =
+    obj.businessActivity !== undefined && obj.businessActivity !== ''
+      ? sanitizePlainText(obj.businessActivity, 240)
+      : undefined;
+
+  const operatingJurisdictions =
+    obj.operatingJurisdictions !== undefined
+      ? sanitizeStringList(obj.operatingJurisdictions, { maxItems: 15, maxItemLength: 80 })
+      : undefined;
+
+  const existingRegistrations =
+    obj.existingRegistrations !== undefined
+      ? sanitizeStringList(obj.existingRegistrations, { maxItems: 20, maxItemLength: 60 }).map((r) =>
+          r.toUpperCase().replace(/[^A-Z0-9_-]/g, '_'),
+        )
       : undefined;
 
   return {
@@ -304,9 +404,13 @@ export function validateProfileInput(raw: unknown) {
     businessName: requireText(obj.businessName, 'businessName', 2, 160),
     countryCode: assertCountry(obj.countryCode),
     jurisdiction: requireText(obj.jurisdiction, 'jurisdiction', 1, 120),
+    ...(subdivisionCode ? { subdivisionCode } : {}),
+    ...(localJurisdiction ? { localJurisdiction } : {}),
+    ...(operatingJurisdictions ? { operatingJurisdictions } : {}),
     entityType: assertEnum(obj.entityType, ENTITY_TYPES, 'entityType'),
     lifecycleStage: assertEnum(obj.lifecycleStage, LIFECYCLE_STAGES, 'lifecycleStage'),
     ...(obj.sectorCode ? { sectorCode: sanitizePlainText(obj.sectorCode, 64) } : {}),
+    ...(businessActivity ? { businessActivity } : {}),
     industryLabels: sanitizeStringList(obj.industryLabels ?? [], { maxItems: 12, maxItemLength: 80 }),
     employeeBand: assertEnum(obj.employeeBand, EMPLOYEE_BANDS, 'employeeBand'),
     annualTurnoverBand: assertEnum(obj.annualTurnoverBand, TURNOVER_BANDS, 'annualTurnoverBand'),
@@ -314,6 +418,7 @@ export function validateProfileInput(raw: unknown) {
     flags: sanitizeStringList(obj.flags ?? [], { maxItems: 20, maxItemLength: 60 }).map((f) =>
       f.toUpperCase().replace(/[^A-Z0-9_]/g, '_'),
     ),
+    ...(existingRegistrations ? { existingRegistrations } : {}),
   };
 }
 
@@ -331,9 +436,38 @@ export function validateChecklistInput(raw: unknown) {
   };
 }
 
+export function validateChecklistUpdateInput(raw: unknown) {
+  const obj = assertObject(raw);
+  assertAllowedKeys(obj, ['title', 'status']);
+  const out: { title?: string; status?: 'ACTIVE' | 'ARCHIVED' } = {};
+  if (obj.title !== undefined) out.title = requireText(obj.title, 'title', 2, 180);
+  if (obj.status !== undefined) {
+    if (obj.status !== 'ACTIVE' && obj.status !== 'ARCHIVED') {
+      throw new ComplianceError(
+        { code: 'VALIDATION_ERROR', message: 'Checklist status may only be toggled between ACTIVE and ARCHIVED.', field: 'status' },
+        400,
+      );
+    }
+    out.status = obj.status;
+  }
+  return out;
+}
+
 export function validateChecklistItemCreateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['requirementId', 'title', 'notes', 'priority', 'dueDate']);
+  assertAllowedKeys(obj, [
+    'requirementId',
+    'title',
+    'notes',
+    'priority',
+    'dueDate',
+    'assigneeName',
+    'completionEvidence',
+    'linkedDocId',
+    'requiredDocuments',
+    'dependsOnRequirementIds',
+    'missingInfoHints',
+  ]);
   return {
     ...(obj.requirementId !== undefined && obj.requirementId !== ''
       ? { requirementId: assertValidId(obj.requirementId, 'requirementId') }
@@ -342,24 +476,59 @@ export function validateChecklistItemCreateInput(raw: unknown) {
     ...(obj.notes !== undefined ? { notes: sanitizePlainText(obj.notes, 1500) } : {}),
     priority: obj.priority !== undefined ? assertEnum(obj.priority, PRIORITIES, 'priority') : 'MEDIUM',
     ...(optionalDate(obj.dueDate, 'dueDate') ? { dueDate: optionalDate(obj.dueDate, 'dueDate') } : {}),
+    ...(obj.assigneeName !== undefined && obj.assigneeName !== ''
+      ? { assigneeName: sanitizePlainText(obj.assigneeName, 120) }
+      : {}),
+    ...(obj.completionEvidence !== undefined && obj.completionEvidence !== ''
+      ? { completionEvidence: sanitizePlainText(obj.completionEvidence, 500) }
+      : {}),
+    ...(obj.linkedDocId !== undefined && obj.linkedDocId !== ''
+      ? { linkedDocId: assertValidId(obj.linkedDocId, 'linkedDocId') }
+      : {}),
+    ...(obj.requiredDocuments !== undefined
+      ? { requiredDocuments: sanitizeStringList(obj.requiredDocuments, { maxItems: 12, maxItemLength: 120 }) }
+      : {}),
+    ...(obj.dependsOnRequirementIds !== undefined
+      ? { dependsOnRequirementIds: sanitizeStringList(obj.dependsOnRequirementIds, { maxItems: 10, maxItemLength: 80 }) }
+      : {}),
+    ...(obj.missingInfoHints !== undefined
+      ? { missingInfoHints: sanitizeStringList(obj.missingInfoHints, { maxItems: 8, maxItemLength: 200 }) }
+      : {}),
   };
 }
 
 export function validateChecklistItemUpdateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['title', 'notes', 'priority', 'status', 'dueDate']);
+  assertAllowedKeys(obj, [
+    'title',
+    'notes',
+    'priority',
+    'status',
+    'dueDate',
+    'assigneeName',
+    'completionEvidence',
+    'linkedDocId',
+  ]);
   const out: {
     title?: string;
     notes?: string;
     priority?: CompliancePriority;
     status?: ComplianceChecklistItemStatus;
     dueDate?: string;
+    assigneeName?: string;
+    completionEvidence?: string;
+    linkedDocId?: string;
   } = {};
   if (obj.title !== undefined) out.title = requireText(obj.title, 'title', 2, 200);
   if (obj.notes !== undefined) out.notes = sanitizePlainText(obj.notes, 1500);
   if (obj.priority !== undefined) out.priority = assertEnum(obj.priority, PRIORITIES, 'priority');
   if (obj.status !== undefined) out.status = assertEnum(obj.status, CHECKLIST_ITEM_STATUSES, 'status');
   if (obj.dueDate !== undefined) out.dueDate = optionalDate(obj.dueDate, 'dueDate') ?? '';
+  if (obj.assigneeName !== undefined) out.assigneeName = sanitizePlainText(obj.assigneeName, 120);
+  if (obj.completionEvidence !== undefined) out.completionEvidence = sanitizePlainText(obj.completionEvidence, 500);
+  if (obj.linkedDocId !== undefined) {
+    out.linkedDocId = obj.linkedDocId === '' ? '' : assertValidId(obj.linkedDocId, 'linkedDocId');
+  }
   return out;
 }
 
@@ -368,6 +537,8 @@ export function validateDocumentCreateInput(raw: unknown) {
   assertAllowedKeys(obj, [
     'businessId',
     'requirementId',
+    'checklistId',
+    'checklistItemId',
     'title',
     'category',
     'fileName',
@@ -377,6 +548,8 @@ export function validateDocumentCreateInput(raw: unknown) {
     'visibility',
     'issuedDate',
     'expiryDate',
+    'renewalRequired',
+    'preparationNotes',
   ]);
   const meta = validateDocumentMetadata({
     fileName: obj.fileName,
@@ -405,18 +578,40 @@ export function validateDocumentCreateInput(raw: unknown) {
     ...(obj.requirementId !== undefined && obj.requirementId !== ''
       ? { requirementId: assertValidId(obj.requirementId, 'requirementId') }
       : {}),
+    ...(obj.checklistId !== undefined && obj.checklistId !== ''
+      ? { checklistId: assertValidId(obj.checklistId, 'checklistId') }
+      : {}),
+    ...(obj.checklistItemId !== undefined && obj.checklistItemId !== ''
+      ? { checklistItemId: assertValidId(obj.checklistItemId, 'checklistItemId') }
+      : {}),
     title: requireText(obj.title, 'title', 2, 180),
     category: assertEnum(obj.category, DOC_CATEGORIES, 'category'),
     ...meta,
     visibility,
     ...(optionalDate(obj.issuedDate, 'issuedDate') ? { issuedDate: optionalDate(obj.issuedDate, 'issuedDate') } : {}),
     ...(optionalDate(obj.expiryDate, 'expiryDate') ? { expiryDate: optionalDate(obj.expiryDate, 'expiryDate') } : {}),
+    ...(obj.renewalRequired !== undefined ? { renewalRequired: obj.renewalRequired === true } : {}),
+    ...(obj.preparationNotes !== undefined && obj.preparationNotes !== ''
+      ? { preparationNotes: sanitizePlainText(obj.preparationNotes, 1000) }
+      : {}),
   };
 }
 
 export function validateDocumentUpdateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['title', 'category', 'storageRefUrl', 'visibility', 'status', 'issuedDate', 'expiryDate']);
+  assertAllowedKeys(obj, [
+    'title',
+    'category',
+    'storageRefUrl',
+    'visibility',
+    'status',
+    'issuedDate',
+    'expiryDate',
+    'checklistId',
+    'checklistItemId',
+    'renewalRequired',
+    'preparationNotes',
+  ]);
   const out: {
     title?: string;
     category?: ComplianceDocumentCategory;
@@ -425,6 +620,10 @@ export function validateDocumentUpdateInput(raw: unknown) {
     status?: ComplianceDocumentStatus;
     issuedDate?: string;
     expiryDate?: string;
+    checklistId?: string;
+    checklistItemId?: string;
+    renewalRequired?: boolean;
+    preparationNotes?: string;
   } = {};
   if (obj.title !== undefined) out.title = requireText(obj.title, 'title', 2, 180);
   if (obj.category !== undefined) out.category = assertEnum(obj.category, DOC_CATEGORIES, 'category');
@@ -435,6 +634,14 @@ export function validateDocumentUpdateInput(raw: unknown) {
   if (obj.status !== undefined) out.status = assertEnum(obj.status, DOC_STATUSES, 'status');
   if (obj.issuedDate !== undefined) out.issuedDate = optionalDate(obj.issuedDate, 'issuedDate') ?? '';
   if (obj.expiryDate !== undefined) out.expiryDate = optionalDate(obj.expiryDate, 'expiryDate') ?? '';
+  if (obj.checklistId !== undefined) {
+    out.checklistId = obj.checklistId === '' ? '' : assertValidId(obj.checklistId, 'checklistId');
+  }
+  if (obj.checklistItemId !== undefined) {
+    out.checklistItemId = obj.checklistItemId === '' ? '' : assertValidId(obj.checklistItemId, 'checklistItemId');
+  }
+  if (obj.renewalRequired !== undefined) out.renewalRequired = obj.renewalRequired === true;
+  if (obj.preparationNotes !== undefined) out.preparationNotes = sanitizePlainText(obj.preparationNotes, 1000);
   return out;
 }
 
@@ -633,7 +840,18 @@ export function validateDownloadTicketInput(raw: unknown): {
 
 export function validateRenewalCreateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['businessId', 'docId', 'requirementId', 'title', 'expiryDate', 'reminderDaysBefore', 'notes']);
+  assertAllowedKeys(obj, [
+    'businessId',
+    'docId',
+    'requirementId',
+    'category',
+    'title',
+    'expiryDate',
+    'reminderDaysBefore',
+    'reminderScheduleDays',
+    'checklistSteps',
+    'notes',
+  ]);
   const expiryDate = optionalDate(obj.expiryDate, 'expiryDate');
   if (!expiryDate) {
     throw new ComplianceError(
@@ -648,6 +866,10 @@ export function validateRenewalCreateInput(raw: unknown) {
       400,
     );
   }
+  const reminderScheduleDays =
+    obj.reminderScheduleDays !== undefined
+      ? sanitizeReminderSchedule(obj.reminderScheduleDays)
+      : [reminderDaysBefore];
   return {
     ...(obj.businessId !== undefined && obj.businessId !== ''
       ? { businessId: assertValidId(obj.businessId, 'businessId') }
@@ -658,23 +880,46 @@ export function validateRenewalCreateInput(raw: unknown) {
     ...(obj.requirementId !== undefined && obj.requirementId !== ''
       ? { requirementId: assertValidId(obj.requirementId, 'requirementId') }
       : {}),
+    category:
+      obj.category !== undefined
+        ? assertEnum(obj.category, RENEWAL_CATEGORIES, 'category')
+        : ('LICENCE_RENEWAL' as ComplianceRenewalCategory),
     title: requireText(obj.title, 'title', 2, 180),
     expiryDate,
     reminderDaysBefore,
+    reminderScheduleDays,
+    ...(obj.checklistSteps !== undefined
+      ? { checklistSteps: sanitizeStringList(obj.checklistSteps, { maxItems: 12, maxItemLength: 180 }) }
+      : {}),
     ...(obj.notes !== undefined ? { notes: sanitizePlainText(obj.notes, 1000) } : {}),
   };
 }
 
 export function validateRenewalUpdateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['title', 'expiryDate', 'reminderDaysBefore', 'status', 'notes']);
+  assertAllowedKeys(obj, [
+    'category',
+    'title',
+    'expiryDate',
+    'reminderDaysBefore',
+    'reminderScheduleDays',
+    'checklistSteps',
+    'status',
+    'notes',
+    'renewalNote',
+  ]);
   const out: {
+    category?: ComplianceRenewalCategory;
     title?: string;
     expiryDate?: string;
     reminderDaysBefore?: number;
+    reminderScheduleDays?: number[];
+    checklistSteps?: string[];
     status?: ComplianceRenewalStatus;
     notes?: string;
+    renewalNote?: string;
   } = {};
+  if (obj.category !== undefined) out.category = assertEnum(obj.category, RENEWAL_CATEGORIES, 'category');
   if (obj.title !== undefined) out.title = requireText(obj.title, 'title', 2, 180);
   if (obj.expiryDate !== undefined) {
     const dt = optionalDate(obj.expiryDate, 'expiryDate');
@@ -696,8 +941,15 @@ export function validateRenewalUpdateInput(raw: unknown) {
     }
     out.reminderDaysBefore = days;
   }
+  if (obj.reminderScheduleDays !== undefined) {
+    out.reminderScheduleDays = sanitizeReminderSchedule(obj.reminderScheduleDays);
+  }
+  if (obj.checklistSteps !== undefined) {
+    out.checklistSteps = sanitizeStringList(obj.checklistSteps, { maxItems: 12, maxItemLength: 180 });
+  }
   if (obj.status !== undefined) out.status = assertEnum(obj.status, RENEWAL_STATUSES, 'status');
   if (obj.notes !== undefined) out.notes = sanitizePlainText(obj.notes, 1000);
+  if (obj.renewalNote !== undefined) out.renewalNote = sanitizePlainText(obj.renewalNote, 300);
   return out;
 }
 
@@ -706,6 +958,8 @@ export function validateFilingCreateInput(raw: unknown) {
   assertAllowedKeys(obj, [
     'businessId',
     'requirementId',
+    'recordType',
+    'filingCategory',
     'title',
     'authorityName',
     'portalUrl',
@@ -713,7 +967,13 @@ export function validateFilingCreateInput(raw: unknown) {
     'referenceNumber',
     'dueDate',
     'submittedDate',
+    'followUpDate',
+    'expectedResponseDate',
+    'requiredDocuments',
+    'linkedDocIds',
     'status',
+    'remarks',
+    'rejectionReason',
     'notes',
   ]);
   const status = obj.status !== undefined ? assertEnum(obj.status, FILING_STATUSES, 'status') : 'DRAFT';
@@ -724,6 +984,13 @@ export function validateFilingCreateInput(raw: unknown) {
       : {}),
     ...(obj.requirementId !== undefined && obj.requirementId !== ''
       ? { requirementId: assertValidId(obj.requirementId, 'requirementId') }
+      : {}),
+    recordType:
+      obj.recordType !== undefined
+        ? assertEnum(obj.recordType, FILING_RECORD_TYPES, 'recordType')
+        : ('FILING' as ComplianceFilingRecordType),
+    ...(obj.filingCategory !== undefined
+      ? { filingCategory: assertEnum(obj.filingCategory, CATEGORIES, 'filingCategory') }
       : {}),
     title: requireText(obj.title, 'title', 2, 180),
     authorityName: requireText(obj.authorityName, 'authorityName', 2, 180),
@@ -736,30 +1003,74 @@ export function validateFilingCreateInput(raw: unknown) {
     ...(optionalDate(obj.submittedDate, 'submittedDate')
       ? { submittedDate: optionalDate(obj.submittedDate, 'submittedDate') }
       : {}),
+    ...(optionalDate(obj.followUpDate, 'followUpDate')
+      ? { followUpDate: optionalDate(obj.followUpDate, 'followUpDate') }
+      : {}),
+    ...(optionalDate(obj.expectedResponseDate, 'expectedResponseDate')
+      ? { expectedResponseDate: optionalDate(obj.expectedResponseDate, 'expectedResponseDate') }
+      : {}),
+    ...(obj.requiredDocuments !== undefined
+      ? { requiredDocuments: sanitizeStringList(obj.requiredDocuments, { maxItems: 12, maxItemLength: 140 }) }
+      : {}),
+    ...(obj.linkedDocIds !== undefined
+      ? { linkedDocIds: sanitizeStringList(obj.linkedDocIds, { maxItems: 12, maxItemLength: 64 }) }
+      : {}),
     status,
+    ...(obj.remarks !== undefined ? { remarks: sanitizePlainText(obj.remarks, 1000) } : {}),
+    ...(obj.rejectionReason !== undefined ? { rejectionReason: sanitizePlainText(obj.rejectionReason, 500) } : {}),
     ...(obj.notes !== undefined ? { notes: sanitizePlainText(obj.notes, 1500) } : {}),
   };
 }
 
 export function validateFilingUpdateInput(raw: unknown, isAdmin: boolean) {
   const obj = assertObject(raw);
-  const allowed = isAdmin
-    ? ['title', 'portalUrl', 'periodLabel', 'referenceNumber', 'dueDate', 'submittedDate', 'status', 'authorityVerificationStatus', 'notes']
-    : ['title', 'portalUrl', 'periodLabel', 'referenceNumber', 'dueDate', 'submittedDate', 'status', 'notes'];
+  const baseAllowed = [
+    'recordType',
+    'filingCategory',
+    'title',
+    'portalUrl',
+    'periodLabel',
+    'referenceNumber',
+    'dueDate',
+    'submittedDate',
+    'followUpDate',
+    'expectedResponseDate',
+    'requiredDocuments',
+    'linkedDocIds',
+    'status',
+    'remarks',
+    'rejectionReason',
+    'statusNote',
+    'notes',
+  ];
+  const allowed = isAdmin ? [...baseAllowed, 'authorityVerificationStatus'] : baseAllowed;
   assertAllowedKeys(obj, allowed);
 
   const out: {
+    recordType?: ComplianceFilingRecordType;
+    filingCategory?: ComplianceCategory;
     title?: string;
     portalUrl?: string;
     periodLabel?: string;
     referenceNumber?: string;
     dueDate?: string;
     submittedDate?: string;
+    followUpDate?: string;
+    expectedResponseDate?: string;
+    requiredDocuments?: string[];
+    linkedDocIds?: string[];
     status?: ComplianceFilingStatus;
     authorityVerificationStatus?: AuthorityVerificationStatus;
+    remarks?: string;
+    rejectionReason?: string;
+    statusNote?: string;
     notes?: string;
   } = {};
 
+  if (obj.recordType !== undefined) out.recordType = assertEnum(obj.recordType, FILING_RECORD_TYPES, 'recordType');
+  if (obj.filingCategory !== undefined) {
+    out.filingCategory = assertEnum(obj.filingCategory, CATEGORIES, 'filingCategory');
+  }
   if (obj.title !== undefined) out.title = requireText(obj.title, 'title', 2, 180);
   if (obj.portalUrl !== undefined) {
     out.portalUrl = obj.portalUrl === '' ? '' : assertSafeHttpsUrl(obj.portalUrl, 'portalUrl');
@@ -768,6 +1079,16 @@ export function validateFilingUpdateInput(raw: unknown, isAdmin: boolean) {
   if (obj.referenceNumber !== undefined) out.referenceNumber = sanitizePlainText(obj.referenceNumber, 120);
   if (obj.dueDate !== undefined) out.dueDate = optionalDate(obj.dueDate, 'dueDate') ?? '';
   if (obj.submittedDate !== undefined) out.submittedDate = optionalDate(obj.submittedDate, 'submittedDate') ?? '';
+  if (obj.followUpDate !== undefined) out.followUpDate = optionalDate(obj.followUpDate, 'followUpDate') ?? '';
+  if (obj.expectedResponseDate !== undefined) {
+    out.expectedResponseDate = optionalDate(obj.expectedResponseDate, 'expectedResponseDate') ?? '';
+  }
+  if (obj.requiredDocuments !== undefined) {
+    out.requiredDocuments = sanitizeStringList(obj.requiredDocuments, { maxItems: 12, maxItemLength: 140 });
+  }
+  if (obj.linkedDocIds !== undefined) {
+    out.linkedDocIds = sanitizeStringList(obj.linkedDocIds, { maxItems: 12, maxItemLength: 64 });
+  }
   if (obj.status !== undefined) out.status = assertEnum(obj.status, FILING_STATUSES, 'status');
   if (isAdmin && obj.authorityVerificationStatus !== undefined) {
     out.authorityVerificationStatus = assertEnum(
@@ -776,19 +1097,45 @@ export function validateFilingUpdateInput(raw: unknown, isAdmin: boolean) {
       'authorityVerificationStatus',
     );
   }
+  if (obj.remarks !== undefined) out.remarks = sanitizePlainText(obj.remarks, 1000);
+  if (obj.rejectionReason !== undefined) out.rejectionReason = sanitizePlainText(obj.rejectionReason, 500);
+  if (obj.statusNote !== undefined) out.statusNote = sanitizePlainText(obj.statusNote, 300);
   if (obj.notes !== undefined) out.notes = sanitizePlainText(obj.notes, 1500);
   return out;
 }
 
 export function validateDeadlineCreateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['businessId', 'requirementId', 'title', 'dueDate', 'category', 'notes']);
+  assertAllowedKeys(obj, [
+    'businessId',
+    'requirementId',
+    'linkedFilingId',
+    'linkedRenewalId',
+    'title',
+    'dueDate',
+    'category',
+    'priority',
+    'recurrence',
+    'reminderDaysBefore',
+    'notes',
+  ]);
   const dueDate = optionalDate(obj.dueDate, 'dueDate');
   if (!dueDate) {
     throw new ComplianceError(
       { code: 'VALIDATION_ERROR', message: 'dueDate is required (YYYY-MM-DD).', field: 'dueDate' },
       400,
     );
+  }
+  let reminderDaysBefore: number | undefined;
+  if (obj.reminderDaysBefore !== undefined && obj.reminderDaysBefore !== '') {
+    const parsed = Number(obj.reminderDaysBefore);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 180) {
+      throw new ComplianceError(
+        { code: 'VALIDATION_ERROR', message: 'reminderDaysBefore must be between 1 and 180.', field: 'reminderDaysBefore' },
+        400,
+      );
+    }
+    reminderDaysBefore = parsed;
   }
   return {
     ...(obj.businessId !== undefined && obj.businessId !== ''
@@ -797,20 +1144,44 @@ export function validateDeadlineCreateInput(raw: unknown) {
     ...(obj.requirementId !== undefined && obj.requirementId !== ''
       ? { requirementId: assertValidId(obj.requirementId, 'requirementId') }
       : {}),
+    ...(obj.linkedFilingId !== undefined && obj.linkedFilingId !== ''
+      ? { linkedFilingId: assertValidId(obj.linkedFilingId, 'linkedFilingId') }
+      : {}),
+    ...(obj.linkedRenewalId !== undefined && obj.linkedRenewalId !== ''
+      ? { linkedRenewalId: assertValidId(obj.linkedRenewalId, 'linkedRenewalId') }
+      : {}),
     title: requireText(obj.title, 'title', 2, 180),
     dueDate,
     category: assertEnum(obj.category, DEADLINE_CATEGORIES, 'category'),
+    priority: obj.priority !== undefined ? assertEnum(obj.priority, PRIORITIES, 'priority') : 'MEDIUM',
+    recurrence:
+      obj.recurrence !== undefined
+        ? assertEnum(obj.recurrence, DEADLINE_RECURRENCES, 'recurrence')
+        : ('NONE' as ComplianceDeadlineRecurrence),
+    ...(reminderDaysBefore !== undefined ? { reminderDaysBefore } : {}),
     ...(obj.notes !== undefined ? { notes: sanitizePlainText(obj.notes, 1000) } : {}),
   };
 }
 
 export function validateDeadlineUpdateInput(raw: unknown) {
   const obj = assertObject(raw);
-  assertAllowedKeys(obj, ['title', 'dueDate', 'category', 'status', 'notes']);
+  assertAllowedKeys(obj, [
+    'title',
+    'dueDate',
+    'category',
+    'priority',
+    'recurrence',
+    'reminderDaysBefore',
+    'status',
+    'notes',
+  ]);
   const out: {
     title?: string;
     dueDate?: string;
     category?: ComplianceDeadlineCategory;
+    priority?: CompliancePriority;
+    recurrence?: ComplianceDeadlineRecurrence;
+    reminderDaysBefore?: number;
     status?: ComplianceDeadlineStatus;
     notes?: string;
   } = {};
@@ -826,8 +1197,121 @@ export function validateDeadlineUpdateInput(raw: unknown) {
     out.dueDate = dt;
   }
   if (obj.category !== undefined) out.category = assertEnum(obj.category, DEADLINE_CATEGORIES, 'category');
+  if (obj.priority !== undefined) out.priority = assertEnum(obj.priority, PRIORITIES, 'priority');
+  if (obj.recurrence !== undefined) {
+    out.recurrence = assertEnum(obj.recurrence, DEADLINE_RECURRENCES, 'recurrence');
+  }
+  if (obj.reminderDaysBefore !== undefined) {
+    const parsed = Number(obj.reminderDaysBefore);
+    if (!Number.isInteger(parsed) || parsed < 1 || parsed > 180) {
+      throw new ComplianceError(
+        { code: 'VALIDATION_ERROR', message: 'reminderDaysBefore must be between 1 and 180.', field: 'reminderDaysBefore' },
+        400,
+      );
+    }
+    out.reminderDaysBefore = parsed;
+  }
   if (obj.status !== undefined) out.status = assertEnum(obj.status, DEADLINE_STATUSES, 'status');
   if (obj.notes !== undefined) out.notes = sanitizePlainText(obj.notes, 1000);
+  return out;
+}
+
+export function validateNotificationUpdateInput(raw: unknown) {
+  const obj = assertObject(raw);
+  assertAllowedKeys(obj, ['read', 'dismissed']);
+  const out: { read?: boolean; dismissed?: boolean } = {};
+  if (obj.read !== undefined) out.read = obj.read === true;
+  if (obj.dismissed !== undefined) out.dismissed = obj.dismissed === true;
+  return out;
+}
+
+export function validateChangeReviewInput(raw: unknown) {
+  const obj = assertObject(raw);
+  assertAllowedKeys(obj, ['businessId', 'reviewStatus', 'impactNotes']);
+  return {
+    ...(obj.businessId !== undefined && obj.businessId !== ''
+      ? { businessId: assertValidId(obj.businessId, 'businessId') }
+      : {}),
+    reviewStatus: assertEnum(obj.reviewStatus, CHANGE_REVIEW_STATUSES, 'reviewStatus'),
+    ...(obj.impactNotes !== undefined ? { impactNotes: sanitizePlainText(obj.impactNotes, 1000) } : {}),
+  };
+}
+
+export function validateReferralCreateInput(raw: unknown) {
+  const obj = assertObject(raw);
+  assertAllowedKeys(obj, [
+    'businessId',
+    'category',
+    'contactName',
+    'organisationName',
+    'connectionSource',
+    'connectionRefId',
+    'verificationStatus',
+    'status',
+    'relatedRequirementIds',
+    'followUpDate',
+    'notes',
+  ]);
+  const connectionSource =
+    obj.connectionSource !== undefined
+      ? assertEnum(obj.connectionSource, REFERRAL_SOURCES, 'connectionSource')
+      : ('USER_RECORDED' as ComplianceReferralSource);
+  // Prevent users from self-declaring CURATED_INSTITUTION unless sourced from Phase 09 curated orgs
+  const verificationStatus: ComplianceReferralVerificationStatus =
+    obj.verificationStatus !== undefined
+      ? assertEnum(obj.verificationStatus, REFERRAL_VERIFICATION_STATUSES, 'verificationStatus')
+      : connectionSource === 'PHASE_09_NETWORK'
+        ? 'CURATED_INSTITUTION'
+        : 'USER_RECORDED';
+  if (verificationStatus === 'CURATED_INSTITUTION' && connectionSource !== 'PHASE_09_NETWORK') {
+    throw new ComplianceError(
+      { code: 'VALIDATION_ERROR', message: 'CURATED_INSTITUTION status is reserved for curated Phase 09 institutions.', field: 'verificationStatus' },
+      400,
+    );
+  }
+  return {
+    ...(obj.businessId !== undefined && obj.businessId !== ''
+      ? { businessId: assertValidId(obj.businessId, 'businessId') }
+      : {}),
+    category: requireText(obj.category, 'category', 2, 100),
+    contactName: requireText(obj.contactName, 'contactName', 2, 140),
+    ...(obj.organisationName !== undefined && obj.organisationName !== ''
+      ? { organisationName: sanitizePlainText(obj.organisationName, 160) }
+      : {}),
+    connectionSource,
+    ...(obj.connectionRefId !== undefined && obj.connectionRefId !== ''
+      ? { connectionRefId: assertValidId(obj.connectionRefId, 'connectionRefId') }
+      : {}),
+    verificationStatus,
+    status:
+      obj.status !== undefined
+        ? assertEnum(obj.status, REFERRAL_STATUSES, 'status')
+        : ('REQUESTED' as ComplianceReferralStatus),
+    ...(obj.relatedRequirementIds !== undefined
+      ? { relatedRequirementIds: sanitizeStringList(obj.relatedRequirementIds, { maxItems: 10, maxItemLength: 80 }) }
+      : {}),
+    ...(optionalDate(obj.followUpDate, 'followUpDate')
+      ? { followUpDate: optionalDate(obj.followUpDate, 'followUpDate') }
+      : {}),
+    ...(obj.notes !== undefined ? { notes: sanitizePlainText(obj.notes, 1500) } : {}),
+  };
+}
+
+export function validateReferralUpdateInput(raw: unknown) {
+  const obj = assertObject(raw);
+  assertAllowedKeys(obj, ['status', 'followUpDate', 'notes', 'statusNote', 'organisationName']);
+  const out: {
+    status?: ComplianceReferralStatus;
+    followUpDate?: string;
+    notes?: string;
+    statusNote?: string;
+    organisationName?: string;
+  } = {};
+  if (obj.status !== undefined) out.status = assertEnum(obj.status, REFERRAL_STATUSES, 'status');
+  if (obj.followUpDate !== undefined) out.followUpDate = optionalDate(obj.followUpDate, 'followUpDate') ?? '';
+  if (obj.notes !== undefined) out.notes = sanitizePlainText(obj.notes, 1500);
+  if (obj.statusNote !== undefined) out.statusNote = sanitizePlainText(obj.statusNote, 300);
+  if (obj.organisationName !== undefined) out.organisationName = sanitizePlainText(obj.organisationName, 160);
   return out;
 }
 

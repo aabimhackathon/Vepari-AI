@@ -1386,10 +1386,10 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
   assert.ok(vcHeaderSources.get('/')?.some((h) => h.key === 'Cache-Control' && h.value === 'no-cache'));
   assert.ok(vcHeaderSources.get('/(site\\.webmanifest|robots\\.txt|sitemap\\.xml|llms\\.txt)')?.some((h) => h.key === 'Cache-Control' && h.value.includes('max-age=3600')));
 
-  // Verify firebase-blueprint.json documents all 78 concrete rule collection paths and valid $refs
+  // Verify firebase-blueprint.json documents all 82 concrete rule collection paths and valid $refs
   const blueprint = JSON.parse(fs.readFileSync(new URL('../firebase-blueprint.json', import.meta.url), 'utf8'));
   const bpPaths = new Set(Object.keys(blueprint.firestore));
-  assert.equal(bpPaths.size, 78, 'Expected 78 synchronized Firestore collection paths in firebase-blueprint.json');
+  assert.equal(bpPaths.size, 82, 'Expected 82 synchronized Firestore collection paths in firebase-blueprint.json');
   for (const [colPath, def] of Object.entries(blueprint.firestore)) {
     const refName = def.schema.$ref.replace('#/entities/', '');
     assert.ok(blueprint.entities[refName], `Missing entity ${refName} referenced by ${colPath}`);

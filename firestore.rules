@@ -2976,16 +2976,38 @@ service cloud.firestore {
       allow create: if cmpCreateBase(incoming(), 'profileId', profileId)
         && incoming().updatedAt == request.time
         && incoming().keys().hasAll(['profileId', 'ownerUid', 'businessName', 'countryCode', 'jurisdiction', 'entityType', 'lifecycleStage', 'employeeBand', 'annualTurnoverBand', 'currencyCode', 'flags', 'provenanceType', 'createdAt', 'updatedAt'])
-        && incoming().keys().hasOnly(['profileId', 'ownerUid', 'businessId', 'businessName', 'countryCode', 'jurisdiction', 'entityType', 'lifecycleStage', 'sectorCode', 'industryLabels', 'employeeBand', 'annualTurnoverBand', 'currencyCode', 'flags', 'provenanceType', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['profileId', 'ownerUid', 'businessId', 'businessName', 'countryCode', 'jurisdiction', 'subdivisionCode', 'localJurisdiction', 'operatingJurisdictions', 'entityType', 'lifecycleStage', 'sectorCode', 'businessActivity', 'industryLabels', 'employeeBand', 'annualTurnoverBand', 'currencyCode', 'flags', 'existingRegistrations', 'versionNumber', 'provenanceType', 'createdAt', 'updatedAt'])
         && cmpStr(incoming().businessName, 2, 160) && cmpCc(incoming().countryCode) && cmpStr(incoming().jurisdiction, 1, 120)
+        && cmpOptStr(incoming(), 'subdivisionCode', 16) && cmpOptStr(incoming(), 'localJurisdiction', 120)
+        && cmpOptStr(incoming(), 'businessActivity', 240)
+        && (!('operatingJurisdictions' in incoming()) || cmpIsList(incoming().operatingJurisdictions, 15))
+        && (!('existingRegistrations' in incoming()) || cmpIsList(incoming().existingRegistrations, 20))
+        && (!('versionNumber' in incoming()) || (incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000))
         && incoming().entityType in ['ASPIRING_FOUNDER', 'SOLE_PROPRIETORSHIP', 'PARTNERSHIP', 'LLP', 'PRIVATE_LIMITED', 'PUBLIC_LIMITED', 'OPC', 'COOPERATIVE', 'NON_PROFIT', 'LLC', 'CORPORATION', 'OTHER']
         && incoming().lifecycleStage in ['PRE_REGISTRATION', 'EARLY_OPERATION', 'GROWTH', 'ESTABLISHED', 'WINDING_DOWN']
         && incoming().employeeBand in ['SOLO', 'MICRO_1_9', 'SMALL_10_49', 'MEDIUM_50_249', 'LARGE_250_PLUS']
         && incoming().annualTurnoverBand in ['PRE_REVENUE', 'UNDER_20L', 'BETWEEN_20L_40L', 'BETWEEN_40L_1CR', 'BETWEEN_1CR_5CR', 'BETWEEN_5CR_25CR', 'OVER_25CR', 'OTHER_CURRENCY']
         && cmpStr(incoming().currencyCode, 3, 3) && cmpIsList(incoming().flags, 20) && cmpIsProv(incoming().provenanceType) && cmpOptStr(incoming(), 'sectorCode', 64);
       allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'profileId')
-        && cmpStr(incoming().businessName, 2, 160) && cmpCc(incoming().countryCode) && cmpIsProv(incoming().provenanceType);
+        && cmpStr(incoming().businessName, 2, 160) && cmpCc(incoming().countryCode) && cmpIsProv(incoming().provenanceType)
+        && cmpOptStr(incoming(), 'subdivisionCode', 16) && cmpOptStr(incoming(), 'localJurisdiction', 120)
+        && cmpOptStr(incoming(), 'businessActivity', 240)
+        && (!('operatingJurisdictions' in incoming()) || cmpIsList(incoming().operatingJurisdictions, 15))
+        && (!('existingRegistrations' in incoming()) || cmpIsList(incoming().existingRegistrations, 20))
+        && (!('versionNumber' in incoming()) || (incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000));
       allow delete: if false;
+    }
+
+    match /complianceProfileVersions/{versionId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'versionId', versionId)
+        && incoming().keys().hasAll(['versionId', 'profileId', 'ownerUid', 'versionNumber', 'changeSummary', 'snapshot', 'createdAt'])
+        && incoming().keys().hasOnly(['versionId', 'profileId', 'ownerUid', 'businessId', 'versionNumber', 'changeSummary', 'snapshot', 'createdAt'])
+        && isValidId(incoming().profileId)
+        && incoming().versionNumber is int && incoming().versionNumber >= 1 && incoming().versionNumber <= 1000
+        && cmpStr(incoming().changeSummary, 2, 300)
+        && incoming().snapshot is map;
+      allow update, delete: if false;
     }
 
     match /complianceRequirements/{requirementId} {
@@ -3019,6 +3041,8 @@ service cloud.firestore {
       allow create: if cmpCreateBase(incoming(), 'assessmentId', assessmentId)
         && isValidId(incoming().profileId) && cmpCc(incoming().countryCode)
         && cmpIsList(incoming().matchedRequirementIds, 100) && cmpIsList(incoming().conditionalRequirementIds, 100)
+        && (!('notApplicableRequirementIds' in incoming()) || cmpIsList(incoming().notApplicableRequirementIds, 100))
+        && (!('missingInformation' in incoming()) || cmpIsList(incoming().missingInformation, 30))
         && cmpStr(incoming().summary, 5, 1500) && cmpStr(incoming().disclaimer, 10, 500);
       allow update, delete: if false;
     }
@@ -3044,10 +3068,19 @@ service cloud.firestore {
           && cmpOptId(incoming(), 'requirementId') && cmpStr(incoming().title, 2, 200) && cmpOptStr(incoming(), 'notes', 1500)
           && incoming().priority in ['HIGH', 'MEDIUM', 'LOW']
           && incoming().status in ['NOT_STARTED', 'IN_PROGRESS', 'READY_TO_FILE', 'SUBMITTED', 'COMPLETED', 'NOT_APPLICABLE']
-          && cmpOptDate(incoming(), 'dueDate');
+          && cmpOptDate(incoming(), 'dueDate')
+          && cmpOptStr(incoming(), 'assigneeName', 120)
+          && cmpOptStr(incoming(), 'completionEvidence', 500)
+          && cmpOptId(incoming(), 'linkedDocId')
+          && (!('requiredDocuments' in incoming()) || cmpIsList(incoming().requiredDocuments, 20))
+          && (!('dependsOnRequirementIds' in incoming()) || cmpIsList(incoming().dependsOnRequirementIds, 10))
+          && (!('missingInfoHints' in incoming()) || cmpIsList(incoming().missingInfoHints, 8));
         allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'itemId')
           && incoming().checklistId == existing().checklistId
-          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'priority', 'status', 'dueDate', 'updatedAt']);
+          && cmpOptStr(incoming(), 'assigneeName', 120)
+          && cmpOptStr(incoming(), 'completionEvidence', 500)
+          && cmpOptId(incoming(), 'linkedDocId')
+          && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'notes', 'priority', 'status', 'dueDate', 'assigneeName', 'completionEvidence', 'linkedDocId', 'updatedAt']);
         allow delete: if false;
       }
     }
@@ -3071,6 +3104,9 @@ service cloud.firestore {
       allow get, list: if cmpCanReadDoc(existing());
       allow create: if cmpCreateBase(incoming(), 'docId', docId) && cmpUserActive()
         && incoming().updatedAt == request.time && cmpOptId(incoming(), 'requirementId')
+        && cmpOptId(incoming(), 'checklistId') && cmpOptId(incoming(), 'checklistItemId')
+        && cmpOptStr(incoming(), 'preparationNotes', 1000)
+        && (!('renewalRequired' in incoming()) || incoming().renewalRequired is bool)
         && cmpStr(incoming().title, 2, 180) && cmpStr(incoming().fileName, 1, 180) && cmpStr(incoming().mimeType, 3, 100)
         && incoming().fileSizeBytes is int && incoming().fileSizeBytes >= 1 && incoming().fileSizeBytes <= 52428800
         && cmpOptUrl(incoming(), 'storageRefUrl')
@@ -3085,11 +3121,14 @@ service cloud.firestore {
         && cmpOptDate(incoming(), 'issuedDate') && cmpOptDate(incoming(), 'expiryDate') && cmpIsProv(incoming().provenanceType);
       allow update: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid
         && cmpUnchangedCore(incoming(), existing(), 'docId') && cmpOptUrl(incoming(), 'storageRefUrl')
+        && cmpOptId(incoming(), 'checklistId') && cmpOptId(incoming(), 'checklistItemId')
+        && cmpOptStr(incoming(), 'preparationNotes', 1000)
+        && (!('renewalRequired' in incoming()) || incoming().renewalRequired is bool)
         && cmpOptStr(incoming(), 'storageObjectPath', 420) && cmpOptStr(incoming(), 'sha256', 64)
         && cmpOptDate(incoming(), 'retentionUntil') && cmpOptStr(incoming(), 'archiveReason', 300)
         && (!('sharedWithUids' in incoming()) || cmpIsList(incoming().sharedWithUids, 25))
         && (incoming().visibility != 'BUSINESS_MEMBERS' || ('businessId' in incoming() && incoming().businessId != '' && isBusinessOperational(incoming().businessId) && isActiveBusinessMember(incoming().businessId)))
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'fileName', 'mimeType', 'fileSizeBytes', 'storageRefUrl', 'storageProvider', 'storageObjectPath', 'sha256', 'currentVersion', 'sharedWithUids', 'visibility', 'status', 'issuedDate', 'expiryDate', 'retentionUntil', 'retentionHold', 'archivedAt', 'archiveReason', 'updatedAt']);
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'fileName', 'mimeType', 'fileSizeBytes', 'storageRefUrl', 'storageProvider', 'storageObjectPath', 'sha256', 'currentVersion', 'sharedWithUids', 'visibility', 'status', 'issuedDate', 'expiryDate', 'checklistId', 'checklistItemId', 'renewalRequired', 'preparationNotes', 'retentionUntil', 'retentionHold', 'archivedAt', 'archiveReason', 'updatedAt']);
       allow delete: if isVerifiedUser() && cmpUserActive() && existing().ownerUid == request.auth.uid
         && existing().get('retentionHold', false) == false;
 
@@ -3188,11 +3227,19 @@ service cloud.firestore {
       allow get, list: if cmpIsOwnerOrMember(existing());
       allow create: if cmpCreateBase(incoming(), 'renewalId', renewalId)
         && incoming().updatedAt == request.time && cmpOptId(incoming(), 'docId') && cmpOptId(incoming(), 'requirementId')
+        && (!('category' in incoming()) || incoming().category in ['DOCUMENT_EXPIRY', 'LICENCE_RENEWAL', 'REGISTRATION_RENEWAL'])
         && cmpStr(incoming().title, 2, 180) && isValidDateString(incoming().expiryDate)
         && incoming().reminderDaysBefore is int && incoming().reminderDaysBefore >= 1 && incoming().reminderDaysBefore <= 365
+        && (!('reminderScheduleDays' in incoming()) || cmpIsList(incoming().reminderScheduleDays, 6))
+        && (!('checklistSteps' in incoming()) || cmpIsList(incoming().checklistSteps, 12))
+        && (!('renewalHistory' in incoming()) || cmpIsList(incoming().renewalHistory, 50))
         && incoming().status in ['UPCOMING', 'DUE_SOON', 'OVERDUE', 'RENEWAL_IN_PROGRESS', 'RENEWED', 'DISMISSED'] && cmpOptStr(incoming(), 'notes', 1000);
       allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'renewalId')
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'expiryDate', 'reminderDaysBefore', 'status', 'notes', 'updatedAt']);
+        && (!('category' in incoming()) || incoming().category in ['DOCUMENT_EXPIRY', 'LICENCE_RENEWAL', 'REGISTRATION_RENEWAL'])
+        && (!('reminderScheduleDays' in incoming()) || cmpIsList(incoming().reminderScheduleDays, 6))
+        && (!('checklistSteps' in incoming()) || cmpIsList(incoming().checklistSteps, 12))
+        && (!('renewalHistory' in incoming()) || cmpIsList(incoming().renewalHistory, 50))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['category', 'title', 'expiryDate', 'reminderDaysBefore', 'reminderScheduleDays', 'checklistSteps', 'renewalHistory', 'lastRenewedAt', 'status', 'notes', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -3200,15 +3247,31 @@ service cloud.firestore {
       allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
       allow create: if cmpCreateBase(incoming(), 'filingId', filingId)
         && incoming().updatedAt == request.time && cmpOptId(incoming(), 'requirementId')
+        && (!('recordType' in incoming()) || incoming().recordType in ['FILING', 'APPLICATION'])
+        && (!('filingCategory' in incoming()) || cmpIsCat(incoming().filingCategory))
         && cmpStr(incoming().title, 2, 180) && cmpStr(incoming().authorityName, 2, 180) && cmpOptUrl(incoming(), 'portalUrl')
-        && cmpOptDate(incoming(), 'dueDate') && cmpOptDate(incoming(), 'submittedDate') && cmpOptStr(incoming(), 'notes', 1500)
-        && incoming().status in ['DRAFT', 'PREPARING', 'READY_TO_FILE', 'SUBMITTED_BY_USER', 'ACKNOWLEDGED', 'CLOSED', 'CANCELLED']
+        && cmpOptDate(incoming(), 'dueDate') && cmpOptDate(incoming(), 'submittedDate')
+        && cmpOptDate(incoming(), 'followUpDate') && cmpOptDate(incoming(), 'expectedResponseDate')
+        && (!('requiredDocuments' in incoming()) || cmpIsList(incoming().requiredDocuments, 12))
+        && (!('linkedDocIds' in incoming()) || cmpIsList(incoming().linkedDocIds, 12))
+        && cmpOptStr(incoming(), 'remarks', 1000) && cmpOptStr(incoming(), 'rejectionReason', 500)
+        && (!('statusHistory' in incoming()) || cmpIsList(incoming().statusHistory, 50))
+        && cmpOptStr(incoming(), 'notes', 1500)
+        && incoming().status in ['DRAFT', 'PREPARING', 'READY_TO_FILE', 'SUBMITTED_BY_USER', 'ACKNOWLEDGED', 'REJECTED', 'CLOSED', 'CANCELLED']
         && incoming().authorityVerificationStatus in ['UNVERIFIED', 'USER_RECORDED_REF'];
       allow update: if cmpUnchangedCore(incoming(), existing(), 'filingId') && cmpOptUrl(incoming(), 'portalUrl')
         && (
           (cmpIsOwnerOrMember(existing())
             && incoming().authorityVerificationStatus in ['UNVERIFIED', 'USER_RECORDED_REF']
-            && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'portalUrl', 'periodLabel', 'referenceNumber', 'dueDate', 'submittedDate', 'status', 'authorityVerificationStatus', 'notes', 'updatedAt']))
+            && (!('recordType' in incoming()) || incoming().recordType in ['FILING', 'APPLICATION'])
+            && (!('filingCategory' in incoming()) || cmpIsCat(incoming().filingCategory))
+            && cmpOptDate(incoming(), 'followUpDate') && cmpOptDate(incoming(), 'expectedResponseDate')
+            && (!('requiredDocuments' in incoming()) || cmpIsList(incoming().requiredDocuments, 12))
+            && (!('linkedDocIds' in incoming()) || cmpIsList(incoming().linkedDocIds, 12))
+            && cmpOptStr(incoming(), 'remarks', 1000) && cmpOptStr(incoming(), 'rejectionReason', 500)
+            && (!('statusHistory' in incoming()) || cmpIsList(incoming().statusHistory, 50))
+            && incoming().status in ['DRAFT', 'PREPARING', 'READY_TO_FILE', 'SUBMITTED_BY_USER', 'ACKNOWLEDGED', 'REJECTED', 'CLOSED', 'CANCELLED']
+            && incoming().diff(existing()).affectedKeys().hasOnly(['recordType', 'filingCategory', 'title', 'portalUrl', 'periodLabel', 'referenceNumber', 'dueDate', 'submittedDate', 'followUpDate', 'expectedResponseDate', 'requiredDocuments', 'linkedDocIds', 'status', 'authorityVerificationStatus', 'remarks', 'rejectionReason', 'statusHistory', 'notes', 'updatedAt']))
           || (cmpIsAdmin()
             && incoming().authorityVerificationStatus in ['UNVERIFIED', 'USER_RECORDED_REF', 'ADMIN_REVIEWED', 'REJECTED']
             && incoming().diff(existing()).affectedKeys().hasOnly(['authorityVerificationStatus', 'notes', 'updatedAt']))
@@ -3220,12 +3283,20 @@ service cloud.firestore {
       allow get, list: if cmpIsOwnerOrMember(existing());
       allow create: if cmpCreateBase(incoming(), 'deadlineId', deadlineId)
         && incoming().updatedAt == request.time && cmpOptId(incoming(), 'requirementId')
+        && cmpOptId(incoming(), 'linkedFilingId') && cmpOptId(incoming(), 'linkedRenewalId')
         && cmpStr(incoming().title, 2, 180) && isValidDateString(incoming().dueDate)
         && incoming().category in ['FILING', 'RENEWAL', 'LICENCE', 'TAX', 'LABOUR', 'GOVERNANCE', 'OTHER']
+        && (!('priority' in incoming()) || incoming().priority in ['HIGH', 'MEDIUM', 'LOW'])
+        && (!('recurrence' in incoming()) || incoming().recurrence in ['NONE', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'ANNUAL'])
+        && (!('reminderDaysBefore' in incoming()) || (incoming().reminderDaysBefore is int && incoming().reminderDaysBefore >= 1 && incoming().reminderDaysBefore <= 180))
         && incoming().status in ['SCHEDULED', 'DUE_SOON', 'OVERDUE', 'COMPLETED', 'DISMISSED']
         && cmpIsProv(incoming().provenanceType) && cmpOptStr(incoming(), 'notes', 1000);
       allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'deadlineId')
-        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dueDate', 'category', 'status', 'notes', 'updatedAt']);
+        && (!('priority' in incoming()) || incoming().priority in ['HIGH', 'MEDIUM', 'LOW'])
+        && (!('recurrence' in incoming()) || incoming().recurrence in ['NONE', 'MONTHLY', 'QUARTERLY', 'HALF_YEARLY', 'ANNUAL'])
+        && (!('reminderDaysBefore' in incoming()) || (incoming().reminderDaysBefore is int && incoming().reminderDaysBefore >= 1 && incoming().reminderDaysBefore <= 180))
+        && cmpOptStr(incoming(), 'completedAt', 40)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'dueDate', 'category', 'priority', 'recurrence', 'reminderDaysBefore', 'completedAt', 'status', 'notes', 'updatedAt']);
       allow delete: if false;
     }
 
@@ -3242,6 +3313,67 @@ service cloud.firestore {
       allow update: if cmpIsAdmin() && incoming().changeId == existing().changeId
         && incoming().createdByUid == existing().createdByUid && incoming().createdAt == existing().createdAt
         && incoming().updatedAt == request.time && isValidHttpsUrl(incoming().officialSourceUrl);
+      allow delete: if false;
+    }
+
+    match /complianceChangeReviews/{reviewId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'reviewId', reviewId)
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['reviewId', 'changeId', 'ownerUid', 'reviewStatus', 'reviewedAt', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['reviewId', 'changeId', 'ownerUid', 'businessId', 'reviewStatus', 'impactNotes', 'reviewedAt', 'createdAt', 'updatedAt'])
+        && isValidId(incoming().changeId)
+        && incoming().reviewStatus in ['NEW', 'UNDER_REVIEW', 'ACKNOWLEDGED', 'NOT_APPLICABLE']
+        && cmpOptStr(incoming(), 'impactNotes', 1000)
+        && cmpStr(incoming().reviewedAt, 10, 40);
+      allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'reviewId')
+        && incoming().changeId == existing().changeId
+        && incoming().reviewStatus in ['NEW', 'UNDER_REVIEW', 'ACKNOWLEDGED', 'NOT_APPLICABLE']
+        && cmpOptStr(incoming(), 'impactNotes', 1000)
+        && cmpStr(incoming().reviewedAt, 10, 40)
+        && incoming().diff(existing()).affectedKeys().hasOnly(['reviewStatus', 'impactNotes', 'reviewedAt', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /complianceNotifications/{notificationId} {
+      allow get, list: if isVerifiedUser() && existing().ownerUid == request.auth.uid;
+      allow create: if cmpCreateBase(incoming(), 'notificationId', notificationId)
+        && incoming().updatedAt == request.time
+        && incoming().keys().hasAll(['notificationId', 'ownerUid', 'category', 'title', 'body', 'relatedEntityId', 'severity', 'read', 'dismissed', 'deliveryChannel', 'createdAt', 'updatedAt'])
+        && incoming().keys().hasOnly(['notificationId', 'ownerUid', 'businessId', 'category', 'title', 'body', 'relatedEntityId', 'severity', 'read', 'dismissed', 'deliveryChannel', 'createdAt', 'updatedAt'])
+        && incoming().category in ['COMPLIANCE_DEADLINE', 'COMPLIANCE_RENEWAL', 'COMPLIANCE_FILING', 'REGULATORY_CHANGE']
+        && cmpStr(incoming().title, 2, 180) && cmpStr(incoming().body, 2, 500)
+        && isValidId(incoming().relatedEntityId)
+        && incoming().severity in ['INFO', 'WARNING', 'CRITICAL']
+        && incoming().read is bool && incoming().dismissed is bool
+        && incoming().deliveryChannel == 'IN_APP_ONLY';
+      allow update: if isVerifiedUser() && existing().ownerUid == request.auth.uid
+        && cmpUnchangedCore(incoming(), existing(), 'notificationId')
+        && incoming().read is bool && incoming().dismissed is bool
+        && incoming().diff(existing()).affectedKeys().hasOnly(['read', 'dismissed', 'updatedAt']);
+      allow delete: if false;
+    }
+
+    match /complianceReferrals/{referralId} {
+      allow get, list: if cmpIsOwnerOrMember(existing()) || cmpIsAdmin();
+      allow create: if cmpCreateBase(incoming(), 'referralId', referralId)
+        && incoming().updatedAt == request.time
+        && cmpStr(incoming().category, 2, 100) && cmpStr(incoming().contactName, 2, 140)
+        && cmpOptStr(incoming(), 'organisationName', 160)
+        && incoming().connectionSource in ['PHASE_09_NETWORK', 'PHASE_10_MENTORSHIP', 'USER_RECORDED']
+        && cmpOptId(incoming(), 'connectionRefId')
+        && incoming().verificationStatus in ['CURATED_INSTITUTION', 'USER_RECORDED', 'UNVERIFIED']
+        && (incoming().verificationStatus != 'CURATED_INSTITUTION' || incoming().connectionSource == 'PHASE_09_NETWORK')
+        && incoming().status in ['DRAFT', 'REQUESTED', 'CONNECTED', 'ENGAGED', 'COMPLETED', 'CLOSED']
+        && (!('relatedRequirementIds' in incoming()) || cmpIsList(incoming().relatedRequirementIds, 10))
+        && cmpOptDate(incoming(), 'followUpDate') && cmpOptStr(incoming(), 'notes', 1500)
+        && (!('statusHistory' in incoming()) || cmpIsList(incoming().statusHistory, 50));
+      allow update: if cmpIsOwnerOrMember(existing()) && cmpUnchangedCore(incoming(), existing(), 'referralId')
+        && incoming().status in ['DRAFT', 'REQUESTED', 'CONNECTED', 'ENGAGED', 'COMPLETED', 'CLOSED']
+        && cmpOptStr(incoming(), 'organisationName', 160)
+        && cmpOptDate(incoming(), 'followUpDate') && cmpOptStr(incoming(), 'notes', 1500)
+        && (!('statusHistory' in incoming()) || cmpIsList(incoming().statusHistory, 50))
+        && incoming().diff(existing()).affectedKeys().hasOnly(['organisationName', 'status', 'followUpDate', 'notes', 'statusHistory', 'updatedAt']);
       allow delete: if false;
     }
 

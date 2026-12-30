@@ -11,7 +11,31 @@ export interface ComplianceSummaryDto {
   readonly activeRequirementsCount: number;
   readonly activePortalsCount: number;
   readonly regulatoryChangesCount: number;
+  readonly unreadNotificationsCount?: number;
+  readonly referralsCount?: number;
   readonly legalDisclaimer: string;
+}
+
+export interface ComplianceJurisdictionDirectoryDto {
+  readonly registryVersion: string;
+  readonly registryVerifiedDate: string;
+  readonly totalCountriesSupported: number;
+  readonly countries: readonly {
+    readonly alpha2: string;
+    readonly name: string;
+    readonly defaultCurrencyCode: string;
+    readonly hasLoadedSubdivisions: boolean;
+    readonly subdivisionCount: number;
+    readonly subdivisionStandard: string | null;
+  }[];
+  readonly selectedCountryCode: string;
+  readonly subdivisions: readonly {
+    readonly code: string;
+    readonly name: string;
+    readonly category: string;
+    readonly effectiveDate: string | null;
+  }[];
+  readonly expansionNote: string;
 }
 
 export interface ComplianceProfileDto {
@@ -21,17 +45,53 @@ export interface ComplianceProfileDto {
   readonly businessName: string;
   readonly countryCode: string;
   readonly jurisdiction: string;
+  readonly subdivisionCode?: string;
+  readonly localJurisdiction?: string;
+  readonly operatingJurisdictions?: readonly string[];
   readonly entityType: string;
   readonly lifecycleStage: string;
   readonly sectorCode?: string;
+  readonly businessActivity?: string;
   readonly industryLabels?: readonly string[];
   readonly employeeBand: string;
   readonly annualTurnoverBand: string;
   readonly currencyCode: string;
   readonly flags: readonly string[];
+  readonly existingRegistrations?: readonly string[];
+  readonly versionNumber?: number;
   readonly provenanceType: string;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export interface ComplianceProfileVersionDto {
+  readonly versionId: string;
+  readonly profileId: string;
+  readonly ownerUid: string;
+  readonly businessId?: string;
+  readonly versionNumber: number;
+  readonly changeSummary: string;
+  readonly snapshot: {
+    readonly businessName: string;
+    readonly countryCode: string;
+    readonly jurisdiction: string;
+    readonly subdivisionCode?: string;
+    readonly localJurisdiction?: string;
+    readonly entityType: string;
+    readonly lifecycleStage: string;
+    readonly employeeBand: string;
+    readonly annualTurnoverBand: string;
+    readonly flags: readonly string[];
+    readonly existingRegistrations?: readonly string[];
+  };
+  readonly createdAt: string;
+}
+
+export interface ComplianceRequirementVersionEntryDto {
+  readonly versionNumber: number;
+  readonly effectiveDate: string;
+  readonly verifiedDate: string;
+  readonly summary: string;
 }
 
 export interface ComplianceRequirementDto {
@@ -40,13 +100,22 @@ export interface ComplianceRequirementDto {
   readonly category: string;
   readonly countryCode: string;
   readonly jurisdictionScope: string;
+  readonly stateCodes?: readonly string[];
   readonly authorityName: string;
   readonly officialSourceUrl: string;
   readonly summary: string;
   readonly frequency: string;
+  readonly deadlineRule?: string;
+  readonly renewalRule?: string;
+  readonly penaltyGuidance?: string;
+  readonly penaltyProvenance?: 'OFFICIAL_FACT' | 'UNAVAILABLE';
   readonly applicableEntityTypes: readonly string[];
   readonly triggerFlags: readonly string[];
   readonly requiredDocumentHints: readonly string[];
+  readonly dependsOnRequirementIds?: readonly string[];
+  readonly effectiveDate?: string;
+  readonly versionNumber?: number;
+  readonly versionHistory?: readonly ComplianceRequirementVersionEntryDto[];
   readonly provenanceType: string;
   readonly verificationStatus: string;
   readonly lastVerifiedDate: string;
@@ -61,8 +130,14 @@ export interface CompliancePortalDto {
   readonly countryCode: string;
   readonly jurisdictionScope: string;
   readonly category: string;
+  readonly purpose?: string;
+  readonly applicableBusinessCategories?: readonly string[];
+  readonly prerequisites?: readonly string[];
+  readonly relatedRequirementIds?: readonly string[];
   readonly officialUrl: string;
   readonly description: string;
+  readonly provenanceType?: string;
+  readonly verificationStatus?: string;
   readonly lastVerifiedDate: string;
   readonly status: string;
 }
@@ -73,8 +148,13 @@ export interface ApplicabilityMatchDto {
   readonly category: string;
   readonly authorityName: string;
   readonly officialSourceUrl: string;
-  readonly applicability: 'LIKELY_APPLICABLE' | 'CONDITIONAL_CHECK_REQUIRED';
+  readonly applicability: 'LIKELY_APPLICABLE' | 'CONDITIONAL_CHECK_REQUIRED' | 'NOT_APPLICABLE';
   readonly rationale: readonly string[];
+  readonly triggeredByInputs?: readonly string[];
+  readonly missingInformation?: readonly string[];
+  readonly deadlineRule?: string;
+  readonly renewalRule?: string;
+  readonly dependsOnRequirementIds?: readonly string[];
   readonly provenanceType: string;
   readonly verificationStatus: string;
   readonly lastVerifiedDate: string;
@@ -88,6 +168,8 @@ export interface ComplianceAssessmentDto {
   readonly engineVersion: string;
   readonly matchedRequirementIds: readonly string[];
   readonly conditionalRequirementIds: readonly string[];
+  readonly notApplicableRequirementIds?: readonly string[];
+  readonly missingInformation?: readonly string[];
   readonly summary: string;
   readonly disclaimer: string;
   readonly createdAt: string;
@@ -98,7 +180,7 @@ export interface ComplianceChecklistDto {
   readonly profileId: string;
   readonly title: string;
   readonly countryCode: string;
-  readonly status: string;
+  readonly status: 'ACTIVE' | 'COMPLETED' | 'ARCHIVED';
   readonly totalItems: number;
   readonly completedItems: number;
   readonly updatedAt: string;
@@ -113,11 +195,35 @@ export interface ComplianceChecklistItemDto {
   readonly priority: 'HIGH' | 'MEDIUM' | 'LOW';
   readonly status: string;
   readonly dueDate?: string;
+  readonly assigneeName?: string;
+  readonly completionEvidence?: string;
+  readonly linkedDocId?: string;
+  readonly requiredDocuments?: readonly string[];
+  readonly dependsOnRequirementIds?: readonly string[];
+  readonly missingInfoHints?: readonly string[];
+}
+
+export interface ComplianceDocumentRequirementTemplateDto {
+  readonly templateId: string;
+  readonly title: string;
+  readonly category: string;
+  readonly countryCode: string;
+  readonly applicableRequirementIds: readonly string[];
+  readonly preparationInstructions: readonly string[];
+  readonly templateOutline: readonly string[];
+  readonly renewalGuidance: string;
+  readonly officialSourceUrl: string;
+  readonly provenanceType: string;
+  readonly verificationStatus: string;
+  readonly lastVerifiedDate: string;
 }
 
 export interface ComplianceDocumentDto {
   readonly docId: string;
   readonly businessId?: string;
+  readonly requirementId?: string;
+  readonly checklistId?: string;
+  readonly checklistItemId?: string;
   readonly title: string;
   readonly category: string;
   readonly fileName: string;
@@ -133,6 +239,8 @@ export interface ComplianceDocumentDto {
   readonly status: string;
   readonly issuedDate?: string;
   readonly expiryDate?: string;
+  readonly renewalRequired?: boolean;
+  readonly preparationNotes?: string;
   readonly retentionUntil?: string;
   readonly retentionHold?: boolean;
   readonly archivedAt?: string;
@@ -218,18 +326,41 @@ export interface ComplianceDownloadTicketDto {
   readonly sha256?: string;
 }
 
+export interface ComplianceRenewalHistoryEntryDto {
+  readonly renewedAt: string;
+  readonly previousExpiryDate: string;
+  readonly nextExpiryDate: string;
+  readonly note?: string;
+}
+
 export interface ComplianceRenewalDto {
   readonly renewalId: string;
   readonly docId?: string;
+  readonly requirementId?: string;
+  readonly category?: 'DOCUMENT_EXPIRY' | 'LICENCE_RENEWAL' | 'REGISTRATION_RENEWAL';
   readonly title: string;
   readonly expiryDate: string;
   readonly reminderDaysBefore: number;
+  readonly reminderScheduleDays?: readonly number[];
+  readonly checklistSteps?: readonly string[];
+  readonly renewalHistory?: readonly ComplianceRenewalHistoryEntryDto[];
+  readonly lastRenewedAt?: string;
   readonly status: string;
   readonly notes?: string;
 }
 
+export interface ComplianceStatusHistoryEntryDto {
+  readonly status: string;
+  readonly changedAt: string;
+  readonly actorUid: string;
+  readonly note?: string;
+}
+
 export interface ComplianceFilingDto {
   readonly filingId: string;
+  readonly requirementId?: string;
+  readonly recordType?: 'FILING' | 'APPLICATION';
+  readonly filingCategory?: string;
   readonly title: string;
   readonly authorityName: string;
   readonly portalUrl?: string;
@@ -237,19 +368,34 @@ export interface ComplianceFilingDto {
   readonly referenceNumber?: string;
   readonly dueDate?: string;
   readonly submittedDate?: string;
+  readonly followUpDate?: string;
+  readonly expectedResponseDate?: string;
+  readonly requiredDocuments?: readonly string[];
+  readonly linkedDocIds?: readonly string[];
   readonly status: string;
   readonly authorityVerificationStatus: string;
+  readonly remarks?: string;
+  readonly rejectionReason?: string;
+  readonly statusHistory?: readonly ComplianceStatusHistoryEntryDto[];
   readonly notes?: string;
 }
 
 export interface ComplianceDeadlineDto {
   readonly deadlineId: string;
+  readonly requirementId?: string;
+  readonly linkedFilingId?: string;
+  readonly linkedRenewalId?: string;
   readonly title: string;
   readonly dueDate: string;
   readonly category: string;
+  readonly priority?: 'HIGH' | 'MEDIUM' | 'LOW';
+  readonly recurrence?: 'NONE' | 'MONTHLY' | 'QUARTERLY' | 'HALF_YEARLY' | 'ANNUAL';
+  readonly reminderDaysBefore?: number;
+  readonly completedAt?: string;
   readonly status: string;
   readonly provenanceType: string;
   readonly notes?: string;
+  readonly nextRecurringDeadline?: ComplianceDeadlineDto;
 }
 
 export interface ComplianceRegulatoryChangeDto {
@@ -259,11 +405,112 @@ export interface ComplianceRegulatoryChangeDto {
   readonly authorityName: string;
   readonly category: string;
   readonly summary: string;
+  readonly impactSummary?: string;
+  readonly affectedJurisdictions?: readonly string[];
+  readonly affectedIndustries?: readonly string[];
+  readonly affectedRequirementIds?: readonly string[];
   readonly effectiveDate?: string;
   readonly officialSourceUrl: string;
   readonly severity: string;
+  readonly provenanceType?: string;
+  readonly sourceType?: 'OFFICIAL_PORTAL' | 'UNVERIFIED_REPORT';
   readonly verificationStatus: string;
   readonly publishedDate: string;
+}
+
+export interface ComplianceAssessedRegulatoryChangeDto extends ComplianceRegulatoryChangeDto {
+  readonly businessRelevance: 'HIGH' | 'MEDIUM' | 'LOW' | 'GENERAL';
+  readonly relevanceReasons: readonly string[];
+  readonly reviewStatus: 'NEW' | 'UNDER_REVIEW' | 'ACKNOWLEDGED' | 'NOT_APPLICABLE';
+  readonly impactNotes?: string;
+  readonly reviewedAt?: string;
+}
+
+export interface ComplianceAssessedChangesResponseDto {
+  readonly changes: readonly ComplianceAssessedRegulatoryChangeDto[];
+  readonly evaluatedProfileId?: string;
+  readonly evaluatedProfileName?: string;
+  readonly phase03PolicyPortals: readonly {
+    readonly code: string;
+    readonly authorityName: string;
+    readonly ministryOrBody: string;
+    readonly jurisdiction: string;
+    readonly officialPortalUrl: string;
+    readonly topic: string;
+    readonly description: string;
+  }[];
+  readonly monitoringFeedDisclosure: string;
+}
+
+export interface ComplianceRegulatoryChangeReviewDto {
+  readonly reviewId: string;
+  readonly changeId: string;
+  readonly reviewStatus: 'NEW' | 'UNDER_REVIEW' | 'ACKNOWLEDGED' | 'NOT_APPLICABLE';
+  readonly impactNotes?: string;
+  readonly reviewedAt: string;
+}
+
+export interface ComplianceInAppNotificationDto {
+  readonly notificationId: string;
+  readonly ownerUid: string;
+  readonly businessId?: string;
+  readonly category: 'COMPLIANCE_DEADLINE' | 'COMPLIANCE_RENEWAL' | 'COMPLIANCE_FILING' | 'REGULATORY_CHANGE';
+  readonly title: string;
+  readonly body: string;
+  readonly relatedEntityId: string;
+  readonly severity: 'INFO' | 'WARNING' | 'CRITICAL';
+  readonly read: boolean;
+  readonly dismissed: boolean;
+  readonly deliveryChannel: 'IN_APP_ONLY';
+  readonly createdAt: string;
+  readonly updatedAt: string;
+}
+
+export interface ComplianceReferralDirectoryDto {
+  readonly externalVerificationStatus: 'DEFERRED_NOT_CONFIGURED';
+  readonly disclosure: string;
+  readonly professionalCategories: readonly {
+    readonly categoryId: string;
+    readonly name: string;
+    readonly scope: string;
+    readonly relevantComplianceCategories: readonly string[];
+    readonly whenToConsult: string;
+    readonly verificationDisclosure: string;
+  }[];
+  readonly curatedNetworkOrganisations: readonly {
+    readonly organisationId: string;
+    readonly organisationName: string;
+    readonly organisationType: string;
+    readonly countryCode: string;
+    readonly jurisdiction: string;
+    readonly officialWebsite: string;
+    readonly verificationStatus: string;
+    readonly lastVerifiedDate: string;
+  }[];
+  readonly mentorshipCategories: readonly {
+    readonly id: string;
+    readonly label: string;
+    readonly href: string;
+  }[];
+}
+
+export interface ComplianceReferralDto {
+  readonly referralId: string;
+  readonly ownerUid: string;
+  readonly businessId?: string;
+  readonly category: string;
+  readonly contactName: string;
+  readonly organisationName?: string;
+  readonly connectionSource: 'PHASE_09_NETWORK' | 'PHASE_10_MENTORSHIP' | 'USER_RECORDED';
+  readonly connectionRefId?: string;
+  readonly verificationStatus: 'CURATED_INSTITUTION' | 'USER_RECORDED' | 'UNVERIFIED';
+  readonly status: 'DRAFT' | 'REQUESTED' | 'CONNECTED' | 'ENGAGED' | 'COMPLETED' | 'CLOSED';
+  readonly relatedRequirementIds?: readonly string[];
+  readonly followUpDate?: string;
+  readonly notes?: string;
+  readonly statusHistory?: readonly ComplianceStatusHistoryEntryDto[];
+  readonly createdAt: string;
+  readonly updatedAt: string;
 }
 
 export interface ComplianceCrossPillarDto {
@@ -274,6 +521,8 @@ export interface ComplianceCrossPillarDto {
   readonly capitalOpportunitiesCount: number;
   readonly networkOrganisationsCount: number;
   readonly mentorshipCategoriesCount: number;
+  readonly phase03PolicyPortalsCount?: number;
+  readonly monitoringFeedDisclosure?: string;
   readonly links: readonly {
     readonly label: string;
     readonly href: string;
@@ -288,6 +537,25 @@ export interface ComplianceAiAssistDto {
   readonly statusMessage: string;
   readonly promptReceived: string;
   readonly disclaimer: string;
+  readonly profileContextUsed?: {
+    readonly profileId: string;
+    readonly businessName: string;
+    readonly countryCode: string;
+    readonly jurisdiction: string;
+    readonly entityType: string;
+  };
+  readonly applicabilityExplanations?: readonly {
+    readonly requirementId: string;
+    readonly title: string;
+    readonly applicability: string;
+    readonly plainLanguageExplanation: string;
+    readonly deadlineRule?: string;
+    readonly officialSourceUrl: string;
+  }[];
+  readonly missingBusinessInformation?: readonly string[];
+  readonly filingProcessSummary?: readonly string[];
+  readonly deadlineGuidance?: readonly string[];
+  readonly verifiedVsUnverifiedNotice?: string;
   readonly preparationSteps: readonly string[];
   readonly documentChecklistHints: readonly string[];
   readonly officialReferences: readonly {
@@ -341,6 +609,14 @@ export const complianceApiClient = {
       countryCode ? `summary?countryCode=${encodeURIComponent(countryCode)}` : 'summary',
     ),
   getCrossPillar: () => requestJson<ComplianceCrossPillarDto>('cross-pillar'),
+  getJurisdictions: (countryCode?: string) =>
+    requestJson<ComplianceJurisdictionDirectoryDto>(
+      countryCode ? `jurisdictions?countryCode=${encodeURIComponent(countryCode)}` : 'jurisdictions',
+    ),
+  listDocumentCatalog: (countryCode?: string) =>
+    requestJson<ComplianceDocumentRequirementTemplateDto[]>(
+      countryCode ? `document-catalog?countryCode=${encodeURIComponent(countryCode)}` : 'document-catalog',
+    ),
   listRequirements: (countryCode?: string) =>
     requestJson<ComplianceRequirementDto[]>(
       countryCode ? `requirements?countryCode=${encodeURIComponent(countryCode)}` : 'requirements',
@@ -355,13 +631,33 @@ export const complianceApiClient = {
         ? `regulatory-changes?countryCode=${encodeURIComponent(countryCode)}`
         : 'regulatory-changes',
     ),
+  listRegulatoryChangesAssessed: (countryCode?: string, profileId?: string) => {
+    const params = new URLSearchParams();
+    if (countryCode) params.set('countryCode', countryCode);
+    if (profileId) params.set('profileId', profileId);
+    const qs = params.toString();
+    return requestJson<ComplianceAssessedChangesResponseDto>(
+      qs ? `regulatory-changes/assessed?${qs}` : 'regulatory-changes/assessed',
+    );
+  },
+  saveRegulatoryChangeReview: (changeId: string, body: Record<string, unknown>) =>
+    requestJson<ComplianceRegulatoryChangeReviewDto>(
+      `regulatory-changes/${encodeURIComponent(changeId)}/review`,
+      { method: 'POST', body },
+    ),
   listProfiles: () => requestJson<ComplianceProfileDto[]>('profiles'),
   saveProfile: (body: Record<string, unknown>) =>
     requestJson<ComplianceProfileDto>('profiles', { method: 'POST', body }),
+  listProfileVersions: (profileId: string) =>
+    requestJson<ComplianceProfileVersionDto[]>(
+      `profiles/${encodeURIComponent(profileId)}/versions`,
+    ),
   runAssessment: (profileId: string) =>
     requestJson<{
       readonly assessment: ComplianceAssessmentDto;
       readonly matches: readonly ApplicabilityMatchDto[];
+      readonly notApplicableMatches: readonly ApplicabilityMatchDto[];
+      readonly missingInformation: readonly string[];
     }>(`profiles/${encodeURIComponent(profileId)}/assess`, { method: 'POST' }),
   listAssessments: () => requestJson<ComplianceAssessmentDto[]>('assessments'),
   listChecklists: () => requestJson<ComplianceChecklistDto[]>('checklists'),
@@ -370,6 +666,11 @@ export const complianceApiClient = {
       readonly checklist: ComplianceChecklistDto;
       readonly items: readonly ComplianceChecklistItemDto[];
     }>('checklists', { method: 'POST', body }),
+  updateChecklist: (checklistId: string, body: Record<string, unknown>) =>
+    requestJson<ComplianceChecklistDto>(`checklists/${encodeURIComponent(checklistId)}`, {
+      method: 'PATCH',
+      body,
+    }),
   listChecklistItems: (checklistId: string) =>
     requestJson<ComplianceChecklistItemDto[]>(
       `checklists/${encodeURIComponent(checklistId)}/items`,
@@ -391,6 +692,11 @@ export const complianceApiClient = {
   listDocuments: () => requestJson<ComplianceDocumentDto[]>('documents'),
   createDocument: (body: Record<string, unknown>) =>
     requestJson<ComplianceDocumentDto>('documents', { method: 'POST', body }),
+  updateDocument: (docId: string, body: Record<string, unknown>) =>
+    requestJson<ComplianceDocumentDto>(`documents/${encodeURIComponent(docId)}`, {
+      method: 'PATCH',
+      body,
+    }),
   initUploadSession: (body: Record<string, unknown>) =>
     requestJson<ComplianceUploadAuthorizationDto>('documents/upload-sessions', { method: 'POST', body }),
   initVersionUploadSession: (docId: string, body: Record<string, unknown>) =>
@@ -626,7 +932,22 @@ export const complianceApiClient = {
       method: 'PATCH',
       body,
     }),
-  askAiHelper: (body: { readonly prompt: string; readonly countryCode?: string }) =>
+  listNotifications: () => requestJson<ComplianceInAppNotificationDto[]>('notifications'),
+  updateNotification: (notificationId: string, body: { readonly read?: boolean; readonly dismissed?: boolean }) =>
+    requestJson<ComplianceInAppNotificationDto>(`notifications/${encodeURIComponent(notificationId)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  getReferralDirectory: () => requestJson<ComplianceReferralDirectoryDto>('referrals/directory'),
+  listReferrals: () => requestJson<ComplianceReferralDto[]>('referrals'),
+  createReferral: (body: Record<string, unknown>) =>
+    requestJson<ComplianceReferralDto>('referrals', { method: 'POST', body }),
+  updateReferral: (referralId: string, body: Record<string, unknown>) =>
+    requestJson<ComplianceReferralDto>(`referrals/${encodeURIComponent(referralId)}`, {
+      method: 'PATCH',
+      body,
+    }),
+  askAiHelper: (body: { readonly prompt: string; readonly countryCode?: string; readonly profileId?: string }) =>
     requestJson<ComplianceAiAssistDto>('ai-assist', { method: 'POST', body }),
   async downloadCalendarIcs(): Promise<void> {
     const token = await getIdTokenOrThrow();

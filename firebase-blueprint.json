@@ -1505,7 +1505,7 @@
     },
     "ComplianceProfile": {
       "title": "ComplianceProfile",
-      "description": "Phase 11 jurisdiction-aware business compliance profile (user- or business-scoped).",
+      "description": "Phase 11 jurisdiction-aware business compliance profile (user- or business-scoped) with subdivision, activity, existing registrations, and version tracking.",
       "type": "object",
       "properties": {
         "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
@@ -1514,19 +1514,41 @@
         "businessName": { "type": "string", "minLength": 2, "maxLength": 160 },
         "countryCode": { "type": "string", "minLength": 2, "maxLength": 2 },
         "jurisdiction": { "type": "string", "minLength": 1, "maxLength": 120 },
+        "subdivisionCode": { "type": "string", "maxLength": 16 },
+        "localJurisdiction": { "type": "string", "maxLength": 120 },
+        "operatingJurisdictions": { "type": "array", "maxItems": 15 },
         "entityType": { "type": "string", "enum": ["ASPIRING_FOUNDER", "SOLE_PROPRIETORSHIP", "PARTNERSHIP", "LLP", "PRIVATE_LIMITED", "PUBLIC_LIMITED", "OPC", "COOPERATIVE", "NON_PROFIT", "LLC", "CORPORATION", "OTHER"] },
         "lifecycleStage": { "type": "string", "enum": ["PRE_REGISTRATION", "EARLY_OPERATION", "GROWTH", "ESTABLISHED", "WINDING_DOWN"] },
         "sectorCode": { "type": "string", "maxLength": 64 },
+        "businessActivity": { "type": "string", "maxLength": 240 },
         "industryLabels": { "type": "array", "maxItems": 12 },
         "employeeBand": { "type": "string", "enum": ["SOLO", "MICRO_1_9", "SMALL_10_49", "MEDIUM_50_249", "LARGE_250_PLUS"] },
         "annualTurnoverBand": { "type": "string", "enum": ["PRE_REVENUE", "UNDER_20L", "BETWEEN_20L_40L", "BETWEEN_40L_1CR", "BETWEEN_1CR_5CR", "BETWEEN_5CR_25CR", "OVER_25CR", "OTHER_CURRENCY"] },
         "currencyCode": { "type": "string", "minLength": 3, "maxLength": 3 },
         "flags": { "type": "array", "maxItems": 20 },
+        "existingRegistrations": { "type": "array", "maxItems": 20 },
+        "versionNumber": { "type": "integer", "minimum": 1, "maximum": 1000 },
         "provenanceType": { "type": "string", "enum": ["OFFICIAL_FACT", "USER_DECLARATION", "ESTIMATE", "PLATFORM_RECOMMENDATION", "UNVERIFIED"] },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["profileId", "ownerUid", "businessName", "countryCode", "jurisdiction", "entityType", "lifecycleStage", "employeeBand", "annualTurnoverBand", "currencyCode", "flags", "provenanceType", "createdAt", "updatedAt"]
+    },
+    "ComplianceProfileVersion": {
+      "title": "ComplianceProfileVersion",
+      "description": "Phase 11 immutable business compliance profile revision snapshot.",
+      "type": "object",
+      "properties": {
+        "versionId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "profileId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "versionNumber": { "type": "integer", "minimum": 1, "maximum": 1000 },
+        "changeSummary": { "type": "string", "minLength": 2, "maxLength": 300 },
+        "snapshot": { "type": "object" },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["versionId", "profileId", "ownerUid", "versionNumber", "changeSummary", "snapshot", "createdAt"]
     },
     "ComplianceRequirement": {
       "title": "ComplianceRequirement",
@@ -1852,6 +1874,68 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["jobId", "ownerUid", "docId", "versionNumber", "storageObjectPath", "reason", "status", "createdAt", "updatedAt"]
+    },
+    "ComplianceRegulatoryChangeReview": {
+      "title": "ComplianceRegulatoryChangeReview",
+      "description": "Phase 11 per-user persisted review status and impact notes for regulatory change advisories.",
+      "type": "object",
+      "properties": {
+        "reviewId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "changeId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "reviewStatus": { "type": "string", "enum": ["NEW", "UNDER_REVIEW", "ACKNOWLEDGED", "NOT_APPLICABLE"] },
+        "impactNotes": { "type": "string", "maxLength": 1000 },
+        "reviewedAt": { "type": "string", "format": "date-time" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["reviewId", "changeId", "ownerUid", "reviewStatus", "reviewedAt", "createdAt", "updatedAt"]
+    },
+    "ComplianceInAppNotification": {
+      "title": "ComplianceInAppNotification",
+      "description": "Phase 11 persisted internal in-app compliance alert record (external email/SMS/push deferred).",
+      "type": "object",
+      "properties": {
+        "notificationId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["COMPLIANCE_DEADLINE", "COMPLIANCE_RENEWAL", "COMPLIANCE_FILING", "REGULATORY_CHANGE"] },
+        "title": { "type": "string", "minLength": 2, "maxLength": 180 },
+        "body": { "type": "string", "minLength": 2, "maxLength": 500 },
+        "relatedEntityId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "severity": { "type": "string", "enum": ["INFO", "WARNING", "CRITICAL"] },
+        "read": { "type": "boolean" },
+        "dismissed": { "type": "boolean" },
+        "deliveryChannel": { "type": "string", "enum": ["IN_APP_ONLY"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["notificationId", "ownerUid", "category", "title", "body", "relatedEntityId", "severity", "read", "dismissed", "deliveryChannel", "createdAt", "updatedAt"]
+    },
+    "ComplianceReferral": {
+      "title": "ComplianceReferral",
+      "description": "Phase 11 persistent professional referral and connection tracker linked to Phase 09 Network and Phase 10 Mentorship.",
+      "type": "object",
+      "properties": {
+        "referralId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "ownerUid": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "businessId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "minLength": 2, "maxLength": 100 },
+        "contactName": { "type": "string", "minLength": 2, "maxLength": 140 },
+        "organisationName": { "type": "string", "maxLength": 160 },
+        "connectionSource": { "type": "string", "enum": ["PHASE_09_NETWORK", "PHASE_10_MENTORSHIP", "USER_RECORDED"] },
+        "connectionRefId": { "type": "string", "maxLength": 128 },
+        "verificationStatus": { "type": "string", "enum": ["CURATED_INSTITUTION", "USER_RECORDED", "UNVERIFIED"] },
+        "status": { "type": "string", "enum": ["DRAFT", "REQUESTED", "CONNECTED", "ENGAGED", "COMPLETED", "CLOSED"] },
+        "relatedRequirementIds": { "type": "array", "maxItems": 10 },
+        "followUpDate": { "type": "string", "maxLength": 10 },
+        "notes": { "type": "string", "maxLength": 1500 },
+        "statusHistory": { "type": "array", "maxItems": 50 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["referralId", "ownerUid", "category", "contactName", "connectionSource", "verificationStatus", "status", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1918,6 +2002,7 @@
     "/mentorshipSharedDocuments/{docId}": { "schema": { "$ref": "#/entities/MentorshipSharedDocument" }, "description": "Phase 10 participant-scoped shared document references." },
     "/mentorshipAuditLogs/{auditId}": { "schema": { "$ref": "#/entities/MentorshipAuditLog" }, "description": "Phase 10 append-only immutable mentorship audit logs." },
     "/complianceProfiles/{profileId}": { "schema": { "$ref": "#/entities/ComplianceProfile" }, "description": "Phase 11 business-specific compliance profiles." },
+    "/complianceProfileVersions/{versionId}": { "schema": { "$ref": "#/entities/ComplianceProfileVersion" }, "description": "Phase 11 immutable business compliance profile revision snapshots." },
     "/complianceRequirements/{requirementId}": { "schema": { "$ref": "#/entities/ComplianceRequirement" }, "description": "Phase 11 canonical regulatory compliance requirement registry." },
     "/compliancePortals/{portalId}": { "schema": { "$ref": "#/entities/CompliancePortal" }, "description": "Phase 11 verified government compliance portal directory." },
     "/complianceAssessments/{assessmentId}": { "schema": { "$ref": "#/entities/ComplianceAssessment" }, "description": "Phase 11 deterministic applicability assessment snapshots." },
@@ -1932,6 +2017,9 @@
     "/complianceFilings/{filingId}": { "schema": { "$ref": "#/entities/ComplianceFiling" }, "description": "Phase 11 filing and application tracker." },
     "/complianceDeadlines/{deadlineId}": { "schema": { "$ref": "#/entities/ComplianceDeadline" }, "description": "Phase 11 compliance calendar and deadlines." },
     "/complianceRegulatoryChanges/{changeId}": { "schema": { "$ref": "#/entities/ComplianceRegulatoryChange" }, "description": "Phase 11 regulatory change monitoring feed." },
+    "/complianceChangeReviews/{reviewId}": { "schema": { "$ref": "#/entities/ComplianceRegulatoryChangeReview" }, "description": "Phase 11 per-user regulatory change review status and notes." },
+    "/complianceNotifications/{notificationId}": { "schema": { "$ref": "#/entities/ComplianceInAppNotification" }, "description": "Phase 11 persisted internal in-app compliance notifications." },
+    "/complianceReferrals/{referralId}": { "schema": { "$ref": "#/entities/ComplianceReferral" }, "description": "Phase 11 professional referral and connection tracking records." },
     "/complianceAuditLogs/{auditId}": { "schema": { "$ref": "#/entities/ComplianceAuditLog" }, "description": "Phase 11 append-only immutable compliance audit logs." }
   }
 }

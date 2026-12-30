@@ -1,9 +1,16 @@
-import { ALL_ISO_COUNTRIES } from '../../../../packages/global-registry/dist/index.js';
+import {
+  ALL_ISO_COUNTRIES,
+  COUNTRY_JURISDICTIONS,
+  REGISTRY_DATASET_VERSION,
+  REGISTRY_VERIFIED_DATE,
+  getSubdivisionsForCountry,
+} from '../../../../packages/global-registry/dist/index.js';
 import { SUPPORTED_LANGUAGES } from '../../../../packages/i18n-heritage/dist/index.js';
 import { edpRepository } from '../../../../server/edp/dist/store/edpRepository.js';
 import { capitalRepository } from '../../../../server/capital/dist/store/capitalRepository.js';
 import { CURATED_ORGANISATIONS } from '../../../../server/network/dist/store/networkCatalog.js';
 import { MENTOR_CATEGORIES } from '../../../../server/mentorship/dist/index.js';
+import { OFFICIAL_POLICY_PORTAL_DIRECTORY } from '../../../../server/intelligence/dist/providers/policy/governmentPolicyNormalizer.js';
 import {
   COMPLIANCE_LEGAL_DISCLAIMER,
   DOWNLOAD_TICKET_TTL_SECONDS,
@@ -14,6 +21,7 @@ import {
   isBinaryStorageProvider,
   type ApplicabilityMatchDetail,
   type ComplianceAiAssistanceResponse,
+  type ComplianceAssessedRegulatoryChange,
   type ComplianceAssessmentRecord,
   type ComplianceAuditLogRecord,
   type ComplianceChecklistItemRecord,
@@ -25,16 +33,25 @@ import {
   type ComplianceDocumentAccessLogRecord,
   type ComplianceDocumentCategory,
   type ComplianceDocumentRecord,
+  type ComplianceDocumentRequirementTemplate,
   type ComplianceDocumentVersionRecord,
   type ComplianceDocumentVisibility,
   type ComplianceDownloadTicket,
   type ComplianceFilingRecord,
+  type ComplianceInAppNotificationRecord,
+  type ComplianceJurisdictionDirectoryResponse,
   type ComplianceNotificationEvent,
   type CompliancePortalRecord,
   type ComplianceProfileRecord,
+  type ComplianceProfileVersionRecord,
+  type ComplianceReferralDirectoryResponse,
+  type ComplianceReferralRecord,
   type ComplianceRegulatoryChangeRecord,
+  type ComplianceRegulatoryChangeReviewRecord,
+  type ComplianceRenewalHistoryEntry,
   type ComplianceRenewalRecord,
   type ComplianceRequirementRecord,
+  type ComplianceStatusHistoryEntry,
   type ComplianceStorageReconciliationRecord,
   type ComplianceStorageStatus,
   type ComplianceUploadAuthorization,
@@ -44,6 +61,7 @@ import {
 import {
   ComplianceError,
   buildComplianceCalendarIcs,
+  computeNextRecurrenceDate,
   deriveDeadlineStatus,
   deriveRenewalStatus,
   generateComplianceId,
@@ -52,9 +70,11 @@ import {
 } from '../security/complianceSecurity.js';
 import {
   validateAiAssistInput,
+  validateChangeReviewInput,
   validateChecklistInput,
   validateChecklistItemCreateInput,
   validateChecklistItemUpdateInput,
+  validateChecklistUpdateInput,
   validateDeadlineCreateInput,
   validateDeadlineUpdateInput,
   validateDocumentArchiveInput,
@@ -66,8 +86,11 @@ import {
   validateDownloadTicketInput,
   validateFilingCreateInput,
   validateFilingUpdateInput,
+  validateNotificationUpdateInput,
   validatePortalAdminInput,
   validateProfileInput,
+  validateReferralCreateInput,
+  validateReferralUpdateInput,
   validateRegulatoryChangeAdminInput,
   validateRenewalCreateInput,
   validateRenewalUpdateInput,
@@ -88,6 +111,8 @@ import {
 import {
   CURATED_COMPLIANCE_PORTALS,
   CURATED_COMPLIANCE_REQUIREMENTS,
+  CURATED_DOCUMENT_REQUIREMENT_TEMPLATES,
+  CURATED_PROFESSIONAL_CATEGORIES,
   CURATED_REGULATORY_CHANGES,
 } from '../store/complianceCatalog.js';
 import { defaultComplianceStore, type ComplianceStore } from '../store/complianceRepository.js';
@@ -97,7 +122,10 @@ import {
   type ComplianceStorageAdapter,
 } from '../store/complianceStorageAdapter.js';
 import { defaultComplianceStorageAdapter } from '../store/complianceStorageFactory.js';
-import { evaluateComplianceApplicability } from './applicabilityService.js';
+import {
+  evaluateComplianceApplicability,
+  evaluateRegulatoryChangeRelevance,
+} from './applicabilityService.js';
 
 export type ComplianceNotificationHook = (event: ComplianceNotificationEvent) => void | Promise<void>;
 
@@ -146,12 +174,40 @@ export class ComplianceService {
     }
   }
 
-  private async emitNotification(event: ComplianceNotificationEvent): Promise<void> {
-    if (!this.onNotification) return;
-    try {
-      await this.onNotification(event);
-    } catch {
-      // Non-blocking Phase 04 notification dispatch
+  private async emitNotification(
+    event: ComplianceNotificationEvent,
+    idToken?: string,
+    severity: 'INFO' | 'WARNING' | 'CRITICAL' = 'WARNING',
+  ): Promise<void> {
+    if (this.onNotification) {
+      try {
+        await this.onNotification(event);
+      } catch {
+        // Non-blocking Phase 04 notification dispatch
+      }
+    }
+    if (idToken && this.store.saveNotification) {
+      try {
+        const ts = event.createdAt || nowIso();
+        const record: ComplianceInAppNotificationRecord = {
+          notificationId: generateComplianceId('ntf'),
+          ownerUid: event.recipientUid,
+          ...(event.businessId ? { businessId: event.businessId } : {}),
+          category: event.category,
+          title: event.title.slice(0, 180),
+          body: event.body.slice(0, 500),
+          relatedEntityId: event.relatedEntityId,
+          severity,
+          read: false,
+          dismissed: false,
+          deliveryChannel: 'IN_APP_ONLY',
+          createdAt: ts,
+          updatedAt: ts,
+        };
+        await this.store.saveNotification(record, idToken, true);
+      } catch {
+        // Non-blocking internal notification persistence
+      }
     }
   }
 
@@ -212,6 +268,46 @@ export class ComplianceService {
     );
   }
 
+  getJurisdictionDirectory(countryCode?: string): ComplianceJurisdictionDirectoryResponse {
+    const selected = (countryCode ?? 'IN').trim().toUpperCase();
+    const jurisdictionMap = new Map(
+      COUNTRY_JURISDICTIONS.map((j) => [j.countryAlpha2, j]),
+    );
+    const countries = ALL_ISO_COUNTRIES.map((c) => {
+      const j = jurisdictionMap.get(c.alpha2);
+      return {
+        alpha2: c.alpha2,
+        name: c.commonName,
+        defaultCurrencyCode: c.primaryCurrency ?? 'USD',
+        hasLoadedSubdivisions: j?.hasLoadedSubdivisions ?? false,
+        subdivisionCount: j?.subdivisionCount ?? 0,
+        subdivisionStandard: j?.subdivisionStandard ?? null,
+      };
+    });
+    const subdivisions = getSubdivisionsForCountry(selected).map((s) => ({
+      code: s.code,
+      name: s.name,
+      category: s.category,
+      effectiveDate: s.effectiveDate,
+    }));
+    return {
+      registryVersion: REGISTRY_DATASET_VERSION,
+      registryVerifiedDate: REGISTRY_VERIFIED_DATE,
+      totalCountriesSupported: countries.length,
+      countries,
+      selectedCountryCode: selected,
+      subdivisions,
+      expansionNote:
+        'All 249 ISO 3166-1 countries/territories from Phase 01 @vepari/global-registry are supported. India currently has full 36 State/UT ISO 3166-2:IN subdivisions and deep curated requirement coverage; US, GB, and SG have baseline curated coverage, and additional country/subdivision packs can be published via the canonical registry without breaking existing profiles.',
+    };
+  }
+
+  listDocumentCatalog(countryCode?: string): ComplianceDocumentRequirementTemplate[] {
+    const normalized = countryCode?.trim().toUpperCase();
+    if (!normalized) return [...CURATED_DOCUMENT_REQUIREMENT_TEMPLATES];
+    return CURATED_DOCUMENT_REQUIREMENT_TEMPLATES.filter((t) => t.countryCode === normalized);
+  }
+
   async listRegulatoryChanges(
     countryCode?: string,
     idToken?: string,
@@ -226,6 +322,119 @@ export class ComplianceService {
     return merged.filter(
       (c) => c.status === 'ACTIVE' && (!normalized || c.countryCode === normalized),
     );
+  }
+
+  async listRegulatoryChangesAssessed(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    countryCode?: string,
+    profileId?: string,
+  ): Promise<{
+    readonly changes: readonly ComplianceAssessedRegulatoryChange[];
+    readonly evaluatedProfileId?: string;
+    readonly evaluatedProfileName?: string;
+    readonly phase03PolicyPortals: typeof OFFICIAL_POLICY_PORTAL_DIRECTORY;
+    readonly monitoringFeedDisclosure: string;
+  }> {
+    const [changes, profiles, reviews] = await Promise.all([
+      this.listRegulatoryChanges(countryCode, idToken),
+      this.store.listProfilesByOwner(caller.uid, idToken),
+      this.store.listChangeReviewsByOwner
+        ? this.store.listChangeReviewsByOwner(caller.uid, idToken)
+        : Promise.resolve([]),
+    ]);
+
+    let selectedProfile: ComplianceProfileRecord | undefined;
+    if (profileId) {
+      selectedProfile = profiles.find((p) => p.profileId === profileId);
+      if (!selectedProfile) {
+        throw new ComplianceError({ code: 'NOT_FOUND', message: 'Compliance profile not found.' }, 404);
+      }
+    } else if (countryCode) {
+      const norm = countryCode.trim().toUpperCase();
+      selectedProfile = profiles.find((p) => p.countryCode === norm) ?? profiles[0];
+    } else {
+      selectedProfile = profiles[0];
+    }
+
+    const applicableReqIds = new Set<string>();
+    if (selectedProfile) {
+      const reqs = await this.listRequirements(selectedProfile.countryCode, idToken);
+      const evalRes = evaluateComplianceApplicability(selectedProfile, reqs);
+      for (const id of evalRes.matchedRequirementIds) applicableReqIds.add(id);
+      for (const id of evalRes.conditionalRequirementIds) applicableReqIds.add(id);
+    }
+
+    const reviewByChangeId = new Map(reviews.map((r) => [r.changeId, r]));
+    const assessed: ComplianceAssessedRegulatoryChange[] = changes.map((c) => {
+      const rel = evaluateRegulatoryChangeRelevance(c, selectedProfile, applicableReqIds);
+      const savedReview = reviewByChangeId.get(c.changeId);
+      return {
+        ...c,
+        businessRelevance: rel.businessRelevance,
+        relevanceReasons: rel.relevanceReasons,
+        reviewStatus: savedReview?.reviewStatus ?? 'NEW',
+        ...(savedReview?.impactNotes ? { impactNotes: savedReview.impactNotes } : {}),
+        ...(savedReview?.reviewedAt ? { reviewedAt: savedReview.reviewedAt } : {}),
+      };
+    });
+
+    return {
+      changes: assessed,
+      ...(selectedProfile
+        ? {
+            evaluatedProfileId: selectedProfile.profileId,
+            evaluatedProfileName: selectedProfile.businessName,
+          }
+        : {}),
+      phase03PolicyPortals: OFFICIAL_POLICY_PORTAL_DIRECTORY,
+      monitoringFeedDisclosure:
+        'Curated regulatory advisories below are grounded in verified official portals (integrated with Phase 03 Official Policy Portal Directory). Live automated government website scraping/polling and external email/SMS regulatory alert push remain deferred until external integration services are enabled.',
+    };
+  }
+
+  async saveRegulatoryChangeReview(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    changeId: string,
+    rawBody: unknown,
+  ): Promise<ComplianceRegulatoryChangeReviewRecord> {
+    const input = validateChangeReviewInput(rawBody);
+    const allChanges = await this.listRegulatoryChanges(undefined, idToken);
+    const targetChange = allChanges.find((c) => c.changeId === changeId);
+    if (!targetChange) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Regulatory change advisory not found.' }, 404);
+    }
+    const existingReviews = this.store.listChangeReviewsByOwner
+      ? await this.store.listChangeReviewsByOwner(caller.uid, idToken)
+      : [];
+    const existing = existingReviews.find((r) => r.changeId === changeId);
+    const ts = nowIso();
+    const safeUidPart = caller.uid.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 16) || 'usr';
+    const safeChangePart = changeId.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 28) || 'chg';
+    const reviewId = existing?.reviewId ?? `rev_${safeUidPart}_${safeChangePart}`;
+    const record: ComplianceRegulatoryChangeReviewRecord = {
+      reviewId,
+      changeId,
+      ownerUid: caller.uid,
+      ...(input.businessId ? { businessId: input.businessId } : {}),
+      reviewStatus: input.reviewStatus,
+      ...(input.impactNotes !== undefined ? { impactNotes: input.impactNotes } : {}),
+      reviewedAt: ts,
+      createdAt: existing?.createdAt ?? ts,
+      updatedAt: ts,
+    };
+    if (this.store.saveChangeReview) {
+      await this.store.saveChangeReview(record, idToken, !existing);
+    }
+    await this.recordAudit(caller, idToken, {
+      action: 'REVIEW_REGULATORY_CHANGE',
+      entityType: 'ComplianceRegulatoryChangeReview',
+      entityId: reviewId,
+      summary: `Marked regulatory advisory ${changeId} as ${record.reviewStatus}.`,
+      businessId: record.businessId,
+    });
+    return record;
   }
 
   async upsertRequirementAdmin(
@@ -356,6 +565,7 @@ export class ComplianceService {
       throw new ComplianceError({ code: 'FORBIDDEN', message: 'You cannot modify another user profile.' }, 403);
     }
     const ts = nowIso();
+    const nextVersionNumber = (existing?.versionNumber ?? 0) + 1;
     const record: ComplianceProfileRecord = {
       profileId,
       ownerUid: existing?.ownerUid ?? caller.uid,
@@ -363,27 +573,76 @@ export class ComplianceService {
       businessName: input.businessName,
       countryCode: input.countryCode,
       jurisdiction: input.jurisdiction,
+      ...(input.subdivisionCode ? { subdivisionCode: input.subdivisionCode } : {}),
+      ...(input.localJurisdiction ? { localJurisdiction: input.localJurisdiction } : {}),
+      ...(input.operatingJurisdictions ? { operatingJurisdictions: input.operatingJurisdictions } : {}),
       entityType: input.entityType,
       lifecycleStage: input.lifecycleStage,
       ...(input.sectorCode ? { sectorCode: input.sectorCode } : {}),
+      ...(input.businessActivity ? { businessActivity: input.businessActivity } : {}),
       industryLabels: input.industryLabels,
       employeeBand: input.employeeBand,
       annualTurnoverBand: input.annualTurnoverBand,
       currencyCode: input.currencyCode,
       flags: input.flags,
+      ...(input.existingRegistrations ? { existingRegistrations: input.existingRegistrations } : {}),
+      versionNumber: nextVersionNumber,
       provenanceType: 'USER_DECLARATION',
       createdAt: existing?.createdAt ?? ts,
       updatedAt: ts,
     };
     await this.store.saveProfile(record, idToken, !existing);
+    if (this.store.saveProfileVersion) {
+      const versionRecord: ComplianceProfileVersionRecord = {
+        versionId: generateComplianceId('pver'),
+        profileId,
+        ownerUid: record.ownerUid,
+        ...(record.businessId ? { businessId: record.businessId } : {}),
+        versionNumber: nextVersionNumber,
+        changeSummary: existing
+          ? `Updated profile v${nextVersionNumber} (${record.entityType}, ${record.jurisdiction}, ${record.employeeBand}, ${record.annualTurnoverBand}).`
+          : `Initial compliance profile v1 created for ${record.businessName}.`,
+        snapshot: {
+          businessName: record.businessName,
+          countryCode: record.countryCode,
+          jurisdiction: record.jurisdiction,
+          ...(record.subdivisionCode ? { subdivisionCode: record.subdivisionCode } : {}),
+          ...(record.localJurisdiction ? { localJurisdiction: record.localJurisdiction } : {}),
+          entityType: record.entityType,
+          lifecycleStage: record.lifecycleStage,
+          employeeBand: record.employeeBand,
+          annualTurnoverBand: record.annualTurnoverBand,
+          flags: record.flags,
+          ...(record.existingRegistrations ? { existingRegistrations: record.existingRegistrations } : {}),
+        },
+        createdAt: ts,
+      };
+      await this.store.saveProfileVersion(versionRecord, idToken);
+    }
     await this.recordAudit(caller, idToken, {
       action: existing ? 'UPDATE_PROFILE' : 'CREATE_PROFILE',
       entityType: 'ComplianceProfile',
       entityId: profileId,
-      summary: `${existing ? 'Updated' : 'Created'} compliance profile for ${record.businessName} (${record.countryCode})`,
+      summary: `${existing ? 'Updated' : 'Created'} compliance profile v${nextVersionNumber} for ${record.businessName} (${record.countryCode})`,
       businessId: record.businessId,
     });
     return record;
+  }
+
+  async listProfileVersions(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    profileId: string,
+  ): Promise<ComplianceProfileVersionRecord[]> {
+    const profile = await this.store.getProfile(profileId, idToken);
+    if (!profile) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Compliance profile not found.' }, 404);
+    }
+    if (profile.ownerUid !== caller.uid) {
+      throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to view profile version history.' }, 403);
+    }
+    if (!this.store.listProfileVersions) return [];
+    return this.store.listProfileVersions(profileId, caller.uid, idToken);
   }
 
   async runApplicabilityAssessment(
@@ -393,6 +652,8 @@ export class ComplianceService {
   ): Promise<{
     readonly assessment: ComplianceAssessmentRecord;
     readonly matches: readonly ApplicabilityMatchDetail[];
+    readonly notApplicableMatches: readonly ApplicabilityMatchDetail[];
+    readonly missingInformation: readonly string[];
   }> {
     const profile = await this.store.getProfile(profileId, idToken);
     if (!profile) {
@@ -413,6 +674,8 @@ export class ComplianceService {
       engineVersion: result.engineVersion,
       matchedRequirementIds: result.matchedRequirementIds,
       conditionalRequirementIds: result.conditionalRequirementIds,
+      notApplicableRequirementIds: result.notApplicableRequirementIds,
+      missingInformation: result.missingInformation,
       summary: result.summary,
       disclaimer: result.disclaimer,
       createdAt: nowIso(),
@@ -422,10 +685,15 @@ export class ComplianceService {
       action: 'RUN_APPLICABILITY_ASSESSMENT',
       entityType: 'ComplianceAssessment',
       entityId: assessment.assessmentId,
-      summary: `Ran applicability assessment on ${profile.businessName}: ${result.matchedRequirementIds.length} likely applicable.`,
+      summary: `Ran applicability assessment on ${profile.businessName}: ${result.matchedRequirementIds.length} likely applicable, ${result.conditionalRequirementIds.length} conditional, ${result.notApplicableRequirementIds.length} not applicable.`,
       businessId: profile.businessId,
     });
-    return { assessment, matches: result.matches };
+    return {
+      assessment,
+      matches: result.matches,
+      notApplicableMatches: result.notApplicableMatches,
+      missingInformation: result.missingInformation,
+    };
   }
 
   async listAssessments(
@@ -491,6 +759,13 @@ export class ComplianceService {
         notes: `${match.applicability === 'LIKELY_APPLICABLE' ? 'Likely applicable' : 'Verify threshold'}. Official portal: ${match.officialSourceUrl}`,
         priority: match.applicability === 'LIKELY_APPLICABLE' ? 'HIGH' : 'MEDIUM',
         status: 'NOT_STARTED',
+        ...(match.requiredDocumentHints.length > 0 ? { requiredDocuments: match.requiredDocumentHints } : {}),
+        ...(match.dependsOnRequirementIds && match.dependsOnRequirementIds.length > 0
+          ? { dependsOnRequirementIds: match.dependsOnRequirementIds }
+          : {}),
+        ...(match.missingInformation && match.missingInformation.length > 0
+          ? { missingInfoHints: match.missingInformation }
+          : {}),
         createdAt: ts,
         updatedAt: ts,
       };
@@ -507,6 +782,37 @@ export class ComplianceService {
     });
 
     return { checklist, items };
+  }
+
+  async updateChecklist(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    checklistId: string,
+    rawBody: unknown,
+  ): Promise<ComplianceChecklistRecord> {
+    const checklist = await this.store.getChecklist(checklistId, idToken);
+    if (!checklist) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Checklist not found.' }, 404);
+    }
+    if (checklist.ownerUid !== caller.uid) {
+      throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to modify this checklist.' }, 403);
+    }
+    const patch = validateChecklistUpdateInput(rawBody);
+    const updated: ComplianceChecklistRecord = {
+      ...checklist,
+      ...(patch.title !== undefined ? { title: patch.title } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      updatedAt: nowIso(),
+    };
+    await this.store.saveChecklist(updated, idToken, false);
+    await this.recordAudit(caller, idToken, {
+      action: updated.status === 'ARCHIVED' ? 'ARCHIVE_CHECKLIST' : 'UPDATE_CHECKLIST',
+      entityType: 'ComplianceChecklist',
+      entityId: checklistId,
+      summary: `Updated checklist "${updated.title}" (status: ${updated.status}).`,
+      businessId: updated.businessId,
+    });
+    return updated;
   }
 
   async listChecklistItems(
@@ -572,6 +878,12 @@ export class ComplianceService {
       priority: input.priority,
       status: 'NOT_STARTED',
       ...(input.dueDate ? { dueDate: input.dueDate } : {}),
+      ...(input.assigneeName ? { assigneeName: input.assigneeName } : {}),
+      ...(input.completionEvidence ? { completionEvidence: input.completionEvidence } : {}),
+      ...(input.linkedDocId ? { linkedDocId: input.linkedDocId } : {}),
+      ...(input.requiredDocuments ? { requiredDocuments: input.requiredDocuments } : {}),
+      ...(input.dependsOnRequirementIds ? { dependsOnRequirementIds: input.dependsOnRequirementIds } : {}),
+      ...(input.missingInfoHints ? { missingInfoHints: input.missingInfoHints } : {}),
       createdAt: ts,
       updatedAt: ts,
     };
@@ -606,6 +918,9 @@ export class ComplianceService {
       ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate } : {}),
+      ...(patch.assigneeName !== undefined ? { assigneeName: patch.assigneeName } : {}),
+      ...(patch.completionEvidence !== undefined ? { completionEvidence: patch.completionEvidence } : {}),
+      ...(patch.linkedDocId !== undefined ? { linkedDocId: patch.linkedDocId } : {}),
       updatedAt: nowIso(),
     };
     await this.store.saveChecklistItem(updated, idToken, false);
@@ -795,6 +1110,8 @@ export class ComplianceService {
       ownerUid: caller.uid,
       ...(input.businessId ? { businessId: input.businessId } : {}),
       ...(input.requirementId ? { requirementId: input.requirementId } : {}),
+      ...(input.checklistId ? { checklistId: input.checklistId } : {}),
+      ...(input.checklistItemId ? { checklistItemId: input.checklistItemId } : {}),
       title: input.title,
       category: input.category,
       fileName: input.fileName,
@@ -806,6 +1123,8 @@ export class ComplianceService {
       status: 'ACTIVE',
       ...(input.issuedDate ? { issuedDate: input.issuedDate } : {}),
       ...(input.expiryDate ? { expiryDate: input.expiryDate } : {}),
+      ...(input.renewalRequired !== undefined ? { renewalRequired: input.renewalRequired } : {}),
+      ...(input.preparationNotes ? { preparationNotes: input.preparationNotes } : {}),
       provenanceType: 'USER_DECLARATION',
       createdAt: ts,
       updatedAt: ts,
@@ -2085,6 +2404,10 @@ export class ComplianceService {
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.issuedDate !== undefined ? { issuedDate: patch.issuedDate } : {}),
       ...(patch.expiryDate !== undefined ? { expiryDate: patch.expiryDate } : {}),
+      ...(patch.checklistId !== undefined ? { checklistId: patch.checklistId } : {}),
+      ...(patch.checklistItemId !== undefined ? { checklistItemId: patch.checklistItemId } : {}),
+      ...(patch.renewalRequired !== undefined ? { renewalRequired: patch.renewalRequired } : {}),
+      ...(patch.preparationNotes !== undefined ? { preparationNotes: patch.preparationNotes } : {}),
       updatedAt: nowIso(),
     };
     await this.store.saveDocument(updated, idToken, false);
@@ -2164,9 +2487,13 @@ export class ComplianceService {
       ...(input.businessId ? { businessId: input.businessId } : {}),
       ...(input.docId ? { docId: input.docId } : {}),
       ...(input.requirementId ? { requirementId: input.requirementId } : {}),
+      category: input.category,
       title: input.title,
       expiryDate: input.expiryDate,
       reminderDaysBefore: input.reminderDaysBefore,
+      reminderScheduleDays: input.reminderScheduleDays,
+      ...(input.checklistSteps ? { checklistSteps: input.checklistSteps } : {}),
+      renewalHistory: [],
       status: initialStatus,
       ...(input.notes ? { notes: input.notes } : {}),
       createdAt: ts,
@@ -2174,15 +2501,19 @@ export class ComplianceService {
     };
     await this.store.saveRenewal(renewal, idToken, true);
     if (initialStatus === 'DUE_SOON' || initialStatus === 'OVERDUE') {
-      await this.emitNotification({
-        recipientUid: caller.uid,
-        businessId: renewal.businessId,
-        category: 'COMPLIANCE_RENEWAL',
-        title: `Renewal ${initialStatus === 'OVERDUE' ? 'overdue' : 'due soon'}: ${renewal.title}`,
-        body: `Target expiry date is ${renewal.expiryDate}. Confirm renewal terms on the official portal.`,
-        relatedEntityId: renewalId,
-        createdAt: ts,
-      });
+      await this.emitNotification(
+        {
+          recipientUid: caller.uid,
+          businessId: renewal.businessId,
+          category: 'COMPLIANCE_RENEWAL',
+          title: `Renewal ${initialStatus === 'OVERDUE' ? 'overdue' : 'due soon'}: ${renewal.title}`,
+          body: `Target expiry date is ${renewal.expiryDate}. Confirm renewal terms on the official portal.`,
+          relatedEntityId: renewalId,
+          createdAt: ts,
+        },
+        idToken,
+        initialStatus === 'OVERDUE' ? 'CRITICAL' : 'WARNING',
+      );
     }
     return renewal;
   }
@@ -2201,16 +2532,50 @@ export class ComplianceService {
       throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to modify this renewal.' }, 403);
     }
     const patch = validateRenewalUpdateInput(rawBody);
+    const ts = nowIso();
+    const existingHistory: ComplianceRenewalHistoryEntry[] = Array.isArray(existing.renewalHistory)
+      ? [...existing.renewalHistory]
+      : [];
+    let lastRenewedAt = existing.lastRenewedAt;
+    if (patch.status === 'RENEWED' && existing.status !== 'RENEWED') {
+      lastRenewedAt = ts;
+      existingHistory.push({
+        renewedAt: ts,
+        previousExpiryDate: existing.expiryDate,
+        nextExpiryDate: patch.expiryDate ?? existing.expiryDate,
+        ...(patch.renewalNote ? { note: patch.renewalNote } : {}),
+      });
+    }
     const updated: ComplianceRenewalRecord = {
       ...existing,
+      ...(patch.category !== undefined ? { category: patch.category } : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.expiryDate !== undefined ? { expiryDate: patch.expiryDate } : {}),
       ...(patch.reminderDaysBefore !== undefined ? { reminderDaysBefore: patch.reminderDaysBefore } : {}),
+      ...(patch.reminderScheduleDays !== undefined ? { reminderScheduleDays: patch.reminderScheduleDays } : {}),
+      ...(patch.checklistSteps !== undefined ? { checklistSteps: patch.checklistSteps } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-      updatedAt: nowIso(),
+      renewalHistory: existingHistory,
+      ...(lastRenewedAt ? { lastRenewedAt } : {}),
+      updatedAt: ts,
     };
     await this.store.saveRenewal(updated, idToken, false);
+    if (patch.status === 'RENEWED' && existing.status !== 'RENEWED') {
+      await this.emitNotification(
+        {
+          recipientUid: caller.uid,
+          businessId: updated.businessId,
+          category: 'COMPLIANCE_RENEWAL',
+          title: `Renewal completed: ${updated.title}`,
+          body: `Recorded renewal history. Next tracked expiry date: ${updated.expiryDate}.`,
+          relatedEntityId: renewalId,
+          createdAt: ts,
+        },
+        idToken,
+        'INFO',
+      );
+    }
     return updated;
   }
 
@@ -2226,11 +2591,21 @@ export class ComplianceService {
     const input = validateFilingCreateInput(rawBody);
     const ts = nowIso();
     const filingId = generateComplianceId('fil');
+    const initialHistory: ComplianceStatusHistoryEntry[] = [
+      {
+        status: input.status,
+        changedAt: ts,
+        actorUid: caller.uid,
+        note: `Created ${input.recordType.toLowerCase()} tracker record.`,
+      },
+    ];
     const filing: ComplianceFilingRecord = {
       filingId,
       ownerUid: caller.uid,
       ...(input.businessId ? { businessId: input.businessId } : {}),
       ...(input.requirementId ? { requirementId: input.requirementId } : {}),
+      recordType: input.recordType,
+      ...(input.filingCategory ? { filingCategory: input.filingCategory } : {}),
       title: input.title,
       authorityName: input.authorityName,
       ...(input.portalUrl ? { portalUrl: input.portalUrl } : {}),
@@ -2238,8 +2613,15 @@ export class ComplianceService {
       ...(input.referenceNumber ? { referenceNumber: input.referenceNumber } : {}),
       ...(input.dueDate ? { dueDate: input.dueDate } : {}),
       ...(input.submittedDate ? { submittedDate: input.submittedDate } : {}),
+      ...(input.followUpDate ? { followUpDate: input.followUpDate } : {}),
+      ...(input.expectedResponseDate ? { expectedResponseDate: input.expectedResponseDate } : {}),
+      ...(input.requiredDocuments ? { requiredDocuments: input.requiredDocuments } : {}),
+      ...(input.linkedDocIds ? { linkedDocIds: input.linkedDocIds } : {}),
       status: input.status,
       authorityVerificationStatus: input.referenceNumber ? 'USER_RECORDED_REF' : 'UNVERIFIED',
+      ...(input.remarks ? { remarks: input.remarks } : {}),
+      ...(input.rejectionReason ? { rejectionReason: input.rejectionReason } : {}),
+      statusHistory: initialHistory,
       ...(input.notes ? { notes: input.notes } : {}),
       createdAt: ts,
       updatedAt: ts,
@@ -2249,7 +2631,7 @@ export class ComplianceService {
       action: 'CREATE_FILING',
       entityType: 'ComplianceFiling',
       entityId: filingId,
-      summary: `Created filing tracker entry: ${filing.title}`,
+      summary: `Created ${filing.recordType?.toLowerCase() ?? 'filing'} tracker entry: ${filing.title}`,
       businessId: filing.businessId,
     });
     return filing;
@@ -2270,6 +2652,7 @@ export class ComplianceService {
       throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to modify this filing.' }, 403);
     }
     const patch = validateFilingUpdateInput(rawBody, admin);
+    const ts = nowIso();
     const nextRef = patch.referenceNumber !== undefined ? patch.referenceNumber : existing.referenceNumber;
     const nextAuthVerification =
       admin && patch.authorityVerificationStatus
@@ -2280,30 +2663,71 @@ export class ComplianceService {
             ? 'USER_RECORDED_REF'
             : 'UNVERIFIED';
 
+    const history: ComplianceStatusHistoryEntry[] = Array.isArray(existing.statusHistory)
+      ? [...existing.statusHistory]
+      : [];
+    if (patch.status !== undefined && patch.status !== existing.status) {
+      history.push({
+        status: patch.status,
+        changedAt: ts,
+        actorUid: caller.uid,
+        ...(patch.statusNote
+          ? { note: patch.statusNote }
+          : patch.status === 'REJECTED' && patch.rejectionReason
+            ? { note: `Rejected: ${patch.rejectionReason}` }
+            : {}),
+      });
+    }
+
     const updated: ComplianceFilingRecord = {
       ...existing,
+      ...(patch.recordType !== undefined ? { recordType: patch.recordType } : {}),
+      ...(patch.filingCategory !== undefined ? { filingCategory: patch.filingCategory } : {}),
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.portalUrl !== undefined ? { portalUrl: patch.portalUrl } : {}),
       ...(patch.periodLabel !== undefined ? { periodLabel: patch.periodLabel } : {}),
       ...(patch.referenceNumber !== undefined ? { referenceNumber: patch.referenceNumber } : {}),
       ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate } : {}),
       ...(patch.submittedDate !== undefined ? { submittedDate: patch.submittedDate } : {}),
+      ...(patch.followUpDate !== undefined ? { followUpDate: patch.followUpDate } : {}),
+      ...(patch.expectedResponseDate !== undefined ? { expectedResponseDate: patch.expectedResponseDate } : {}),
+      ...(patch.requiredDocuments !== undefined ? { requiredDocuments: patch.requiredDocuments } : {}),
+      ...(patch.linkedDocIds !== undefined ? { linkedDocIds: patch.linkedDocIds } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
       authorityVerificationStatus: nextAuthVerification,
+      ...(patch.remarks !== undefined ? { remarks: patch.remarks } : {}),
+      ...(patch.rejectionReason !== undefined ? { rejectionReason: patch.rejectionReason } : {}),
+      statusHistory: history,
       ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-      updatedAt: nowIso(),
+      updatedAt: ts,
     };
     await this.store.saveFiling(updated, idToken, false);
-    if (updated.status === 'SUBMITTED_BY_USER') {
-      await this.emitNotification({
-        recipientUid: caller.uid,
-        businessId: updated.businessId,
-        category: 'COMPLIANCE_FILING',
-        title: `Filing marked submitted: ${updated.title}`,
-        body: 'Status recorded as user-submitted. Keep the official acknowledgement receipt in your vault.',
-        relatedEntityId: filingId,
-        createdAt: updated.updatedAt,
-      });
+    if (
+      updated.status === 'SUBMITTED_BY_USER' ||
+      updated.status === 'ACKNOWLEDGED' ||
+      updated.status === 'REJECTED'
+    ) {
+      await this.emitNotification(
+        {
+          recipientUid: caller.uid,
+          businessId: updated.businessId,
+          category: 'COMPLIANCE_FILING',
+          title:
+            updated.status === 'REJECTED'
+              ? `Filing marked rejected: ${updated.title}`
+              : updated.status === 'ACKNOWLEDGED'
+                ? `Filing acknowledged: ${updated.title}`
+                : `Filing marked submitted: ${updated.title}`,
+          body:
+            updated.status === 'REJECTED'
+              ? `Rejection recorded${updated.rejectionReason ? `: ${updated.rejectionReason}` : ''}. Review remarks and re-file on the official portal.`
+              : 'Status recorded by user. Keep the official acknowledgement receipt in your vault.',
+          relatedEntityId: filingId,
+          createdAt: updated.updatedAt,
+        },
+        idToken,
+        updated.status === 'REJECTED' ? 'CRITICAL' : 'INFO',
+      );
     }
     return updated;
   }
@@ -2328,9 +2752,14 @@ export class ComplianceService {
       ownerUid: caller.uid,
       ...(input.businessId ? { businessId: input.businessId } : {}),
       ...(input.requirementId ? { requirementId: input.requirementId } : {}),
+      ...(input.linkedFilingId ? { linkedFilingId: input.linkedFilingId } : {}),
+      ...(input.linkedRenewalId ? { linkedRenewalId: input.linkedRenewalId } : {}),
       title: input.title,
       dueDate: input.dueDate,
       category: input.category,
+      priority: input.priority,
+      recurrence: input.recurrence,
+      ...(input.reminderDaysBefore !== undefined ? { reminderDaysBefore: input.reminderDaysBefore } : {}),
       status: computedStatus,
       provenanceType: 'USER_DECLARATION',
       ...(input.notes ? { notes: input.notes } : {}),
@@ -2339,15 +2768,19 @@ export class ComplianceService {
     };
     await this.store.saveDeadline(deadline, idToken, true);
     if (computedStatus === 'OVERDUE' || computedStatus === 'DUE_SOON') {
-      await this.emitNotification({
-        recipientUid: caller.uid,
-        businessId: deadline.businessId,
-        category: 'COMPLIANCE_DEADLINE',
-        title: `Compliance deadline ${computedStatus === 'OVERDUE' ? 'overdue' : 'due soon'}: ${deadline.title}`,
-        body: `Target date: ${deadline.dueDate}. Verify statutory requirements directly with the authority.`,
-        relatedEntityId: deadlineId,
-        createdAt: ts,
-      });
+      await this.emitNotification(
+        {
+          recipientUid: caller.uid,
+          businessId: deadline.businessId,
+          category: 'COMPLIANCE_DEADLINE',
+          title: `Compliance deadline ${computedStatus === 'OVERDUE' ? 'overdue' : 'due soon'}: ${deadline.title}`,
+          body: `Target date: ${deadline.dueDate}. Verify statutory requirements directly with the authority.`,
+          relatedEntityId: deadlineId,
+          createdAt: ts,
+        },
+        idToken,
+        computedStatus === 'OVERDUE' ? 'CRITICAL' : 'WARNING',
+      );
     }
     return deadline;
   }
@@ -2357,7 +2790,7 @@ export class ComplianceService {
     idToken: string,
     deadlineId: string,
     rawBody: unknown,
-  ): Promise<ComplianceDeadlineRecord> {
+  ): Promise<ComplianceDeadlineRecord & { readonly nextRecurringDeadline?: ComplianceDeadlineRecord }> {
     const existing = await this.store.getDeadline(deadlineId, idToken);
     if (!existing) {
       throw new ComplianceError({ code: 'NOT_FOUND', message: 'Compliance deadline not found.' }, 404);
@@ -2366,17 +2799,64 @@ export class ComplianceService {
       throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to modify this deadline.' }, 403);
     }
     const patch = validateDeadlineUpdateInput(rawBody);
+    const ts = nowIso();
+    const isCompletingNow = patch.status === 'COMPLETED' && existing.status !== 'COMPLETED';
+    const effectiveRecurrence = patch.recurrence ?? existing.recurrence ?? 'NONE';
     const updated: ComplianceDeadlineRecord = {
       ...existing,
       ...(patch.title !== undefined ? { title: patch.title } : {}),
       ...(patch.dueDate !== undefined ? { dueDate: patch.dueDate } : {}),
       ...(patch.category !== undefined ? { category: patch.category } : {}),
+      ...(patch.priority !== undefined ? { priority: patch.priority } : {}),
+      ...(patch.recurrence !== undefined ? { recurrence: patch.recurrence } : {}),
+      ...(patch.reminderDaysBefore !== undefined ? { reminderDaysBefore: patch.reminderDaysBefore } : {}),
       ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(isCompletingNow ? { completedAt: ts } : {}),
       ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
-      updatedAt: nowIso(),
+      updatedAt: ts,
     };
     await this.store.saveDeadline(updated, idToken, false);
-    return updated;
+
+    let nextRecurringDeadline: ComplianceDeadlineRecord | undefined;
+    if (isCompletingNow && effectiveRecurrence !== 'NONE') {
+      const nextDueDate = computeNextRecurrenceDate(updated.dueDate, effectiveRecurrence);
+      if (nextDueDate) {
+        const nextStatus = deriveDeadlineStatus({ dueDate: nextDueDate, status: 'SCHEDULED' });
+        nextRecurringDeadline = {
+          deadlineId: generateComplianceId('ddl'),
+          ownerUid: caller.uid,
+          ...(updated.businessId ? { businessId: updated.businessId } : {}),
+          ...(updated.requirementId ? { requirementId: updated.requirementId } : {}),
+          title: updated.title,
+          dueDate: nextDueDate,
+          category: updated.category,
+          priority: updated.priority ?? 'MEDIUM',
+          recurrence: effectiveRecurrence,
+          ...(updated.reminderDaysBefore !== undefined ? { reminderDaysBefore: updated.reminderDaysBefore } : {}),
+          status: nextStatus,
+          provenanceType: updated.provenanceType,
+          ...(updated.notes ? { notes: updated.notes } : {}),
+          createdAt: ts,
+          updatedAt: ts,
+        };
+        await this.store.saveDeadline(nextRecurringDeadline, idToken, true);
+        await this.emitNotification(
+          {
+            recipientUid: caller.uid,
+            businessId: updated.businessId,
+            category: 'COMPLIANCE_DEADLINE',
+            title: `Next recurring deadline scheduled: ${updated.title}`,
+            body: `Completed ${updated.dueDate}. Next ${effectiveRecurrence.toLowerCase()} occurrence scheduled for ${nextDueDate}.`,
+            relatedEntityId: nextRecurringDeadline.deadlineId,
+            createdAt: ts,
+          },
+          idToken,
+          'INFO',
+        );
+      }
+    }
+
+    return nextRecurringDeadline ? { ...updated, nextRecurringDeadline } : updated;
   }
 
   async exportCalendarIcs(caller: VerifiedFirebaseCaller, idToken: string): Promise<string> {
@@ -2387,6 +2867,161 @@ export class ComplianceService {
     return buildComplianceCalendarIcs(deadlines, renewals, {
       calendarName: 'VEPARI AI Compliance Calendar',
     });
+  }
+
+  async listNotifications(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+  ): Promise<ComplianceInAppNotificationRecord[]> {
+    if (!this.store.listNotificationsByOwner) return [];
+    return this.store.listNotificationsByOwner(caller.uid, idToken);
+  }
+
+  async updateNotification(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    notificationId: string,
+    rawBody: unknown,
+  ): Promise<ComplianceInAppNotificationRecord> {
+    if (!this.store.getNotification || !this.store.saveNotification) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Notification store unavailable.' }, 404);
+    }
+    const existing = await this.store.getNotification(notificationId, idToken);
+    if (!existing) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Compliance notification not found.' }, 404);
+    }
+    if (existing.ownerUid !== caller.uid) {
+      throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to modify this notification.' }, 403);
+    }
+    const patch = validateNotificationUpdateInput(rawBody);
+    const updated: ComplianceInAppNotificationRecord = {
+      ...existing,
+      ...(patch.read !== undefined ? { read: patch.read } : {}),
+      ...(patch.dismissed !== undefined ? { dismissed: patch.dismissed } : {}),
+      updatedAt: nowIso(),
+    };
+    await this.store.saveNotification(updated, idToken, false);
+    return updated;
+  }
+
+  getReferralDirectory(): ComplianceReferralDirectoryResponse {
+    return {
+      externalVerificationStatus: 'DEFERRED_NOT_CONFIGURED',
+      disclosure:
+        'VEPARI AI does not fabricate individual Chartered Accountants, Company Secretaries, or lawyers, nor claim third-party professional credential verification. Below are structured professional categories, real curated institutions from Phase 09 Network, and Phase 10 Mentorship pathways. External professional verification APIs are deferred.',
+      professionalCategories: CURATED_PROFESSIONAL_CATEGORIES,
+      curatedNetworkOrganisations: CURATED_ORGANISATIONS.map((org) => ({
+        organisationId: org.organisationId,
+        organisationName: org.organisationName,
+        organisationType: org.organisationType,
+        countryCode: org.countryCode,
+        jurisdiction: org.jurisdiction,
+        officialWebsite: org.officialWebsite,
+        verificationStatus: org.verificationStatus,
+        lastVerifiedDate: org.lastVerifiedDate,
+      })),
+      mentorshipCategories: MENTOR_CATEGORIES.map((cat) => ({
+        id: cat,
+        label: cat
+          .replace(/_/g, ' ')
+          .toLowerCase()
+          .replace(/\b\w/g, (ch) => ch.toUpperCase()),
+        href: `/app/mentorship?category=${encodeURIComponent(cat)}`,
+      })),
+    };
+  }
+
+  async listReferrals(caller: VerifiedFirebaseCaller, idToken: string): Promise<ComplianceReferralRecord[]> {
+    if (!this.store.listReferralsByOwner) return [];
+    return this.store.listReferralsByOwner(caller.uid, idToken);
+  }
+
+  async createReferral(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    rawBody: unknown,
+  ): Promise<ComplianceReferralRecord> {
+    const input = validateReferralCreateInput(rawBody);
+    const ts = nowIso();
+    const referralId = generateComplianceId('ref');
+    const referral: ComplianceReferralRecord = {
+      referralId,
+      ownerUid: caller.uid,
+      ...(input.businessId ? { businessId: input.businessId } : {}),
+      category: input.category,
+      contactName: input.contactName,
+      ...(input.organisationName ? { organisationName: input.organisationName } : {}),
+      connectionSource: input.connectionSource,
+      ...(input.connectionRefId ? { connectionRefId: input.connectionRefId } : {}),
+      verificationStatus: input.verificationStatus,
+      status: input.status,
+      ...(input.relatedRequirementIds ? { relatedRequirementIds: input.relatedRequirementIds } : {}),
+      ...(input.followUpDate ? { followUpDate: input.followUpDate } : {}),
+      ...(input.notes ? { notes: input.notes } : {}),
+      statusHistory: [
+        {
+          status: input.status,
+          changedAt: ts,
+          actorUid: caller.uid,
+          note: `Recorded ${input.connectionSource.toLowerCase().replace(/_/g, ' ')} compliance connection.`,
+        },
+      ],
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    if (this.store.saveReferral) {
+      await this.store.saveReferral(referral, idToken, true);
+    }
+    await this.recordAudit(caller, idToken, {
+      action: 'CREATE_REFERRAL',
+      entityType: 'ComplianceReferral',
+      entityId: referralId,
+      summary: `Created compliance professional referral record for ${referral.contactName} (${referral.category}).`,
+      businessId: referral.businessId,
+    });
+    return referral;
+  }
+
+  async updateReferral(
+    caller: VerifiedFirebaseCaller,
+    idToken: string,
+    referralId: string,
+    rawBody: unknown,
+  ): Promise<ComplianceReferralRecord> {
+    if (!this.store.getReferral || !this.store.saveReferral) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Referral store unavailable.' }, 404);
+    }
+    const existing = await this.store.getReferral(referralId, idToken);
+    if (!existing) {
+      throw new ComplianceError({ code: 'NOT_FOUND', message: 'Compliance referral record not found.' }, 404);
+    }
+    if (existing.ownerUid !== caller.uid) {
+      throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to modify this referral.' }, 403);
+    }
+    const patch = validateReferralUpdateInput(rawBody);
+    const ts = nowIso();
+    const history: ComplianceStatusHistoryEntry[] = Array.isArray(existing.statusHistory)
+      ? [...existing.statusHistory]
+      : [];
+    if (patch.status !== undefined && patch.status !== existing.status) {
+      history.push({
+        status: patch.status,
+        changedAt: ts,
+        actorUid: caller.uid,
+        ...(patch.statusNote ? { note: patch.statusNote } : {}),
+      });
+    }
+    const updated: ComplianceReferralRecord = {
+      ...existing,
+      ...(patch.organisationName !== undefined ? { organisationName: patch.organisationName } : {}),
+      ...(patch.status !== undefined ? { status: patch.status } : {}),
+      ...(patch.followUpDate !== undefined ? { followUpDate: patch.followUpDate } : {}),
+      ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+      statusHistory: history,
+      updatedAt: ts,
+    };
+    await this.store.saveReferral(updated, idToken, false);
+    return updated;
   }
 
   async listAuditLogs(caller: VerifiedFirebaseCaller, idToken: string): Promise<ComplianceAuditLogRecord[]> {
@@ -2415,6 +3050,9 @@ export class ComplianceService {
       capitalOpportunitiesCount,
       networkOrganisationsCount: CURATED_ORGANISATIONS.length,
       mentorshipCategoriesCount: MENTOR_CATEGORIES.length,
+      phase03PolicyPortalsCount: OFFICIAL_POLICY_PORTAL_DIRECTORY.length,
+      monitoringFeedDisclosure:
+        'Phase 03 Official Policy Portal Directory is linked for official portal references. Automated live external regulatory feed polling and email/SMS delivery are deferred.',
       links: [
         {
           label: 'Legacy Paperwork Vault',
@@ -2453,35 +3091,113 @@ export class ComplianceService {
   async getAiPreparationAssistance(
     idToken: string | undefined,
     rawBody: unknown,
+    caller?: VerifiedFirebaseCaller,
   ): Promise<ComplianceAiAssistanceResponse> {
     const input = validateAiAssistInput(rawBody);
-    const reqs = await this.listRequirements(input.countryCode, idToken);
+
+    let profileContext: ComplianceProfileRecord | undefined;
+    if (input.profileId && caller && idToken) {
+      const profile = await this.store.getProfile(input.profileId, idToken);
+      if (!profile) {
+        throw new ComplianceError({ code: 'NOT_FOUND', message: 'Compliance profile not found.' }, 404);
+      }
+      if (profile.ownerUid !== caller.uid) {
+        throw new ComplianceError({ code: 'FORBIDDEN', message: 'Not authorised to use another user profile.' }, 403);
+      }
+      profileContext = profile;
+    }
+
+    const effectiveCountry = profileContext?.countryCode ?? input.countryCode;
+    const reqs = await this.listRequirements(effectiveCountry, idToken);
     const lowerPrompt = input.prompt.toLowerCase();
 
     const matched = reqs.filter((r) => {
-      const hay = `${r.title} ${r.category} ${r.authorityName} ${r.summary}`.toLowerCase();
+      const hay = `${r.title} ${r.category} ${r.authorityName} ${r.summary} ${r.deadlineRule ?? ''}`.toLowerCase();
       return lowerPrompt
         .split(/\s+/)
         .filter((w) => w.length >= 3)
         .some((word) => hay.includes(word));
     });
-    const refs = (matched.length > 0 ? matched : reqs).slice(0, 4);
+
+    const applicabilityEval = profileContext
+      ? evaluateComplianceApplicability(profileContext, reqs)
+      : undefined;
+
+    const refs = (matched.length > 0 ? matched : reqs).slice(0, 5);
     const documentChecklistHints = Array.from(
       new Set(refs.flatMap((r) => r.requiredDocumentHints)),
-    ).slice(0, 8);
+    ).slice(0, 10);
+
+    const applicabilityExplanations = applicabilityEval
+      ? applicabilityEval.matches.slice(0, 6).map((m) => ({
+          requirementId: m.requirementId,
+          title: m.title,
+          applicability: m.applicability,
+          plainLanguageExplanation: m.rationale.join(' '),
+          ...(m.deadlineRule ? { deadlineRule: m.deadlineRule } : {}),
+          officialSourceUrl: m.officialSourceUrl,
+        }))
+      : refs.map((r) => ({
+          requirementId: r.requirementId,
+          title: r.title,
+          applicability: 'VERIFICATION_REQUIRED',
+          plainLanguageExplanation: r.summary,
+          ...(r.deadlineRule ? { deadlineRule: r.deadlineRule } : {}),
+          officialSourceUrl: r.officialSourceUrl,
+        }));
+
+    const missingBusinessInformation = applicabilityEval
+      ? applicabilityEval.missingInformation
+      : [
+          'No business compliance profile was selected; select a saved profile to tailor applicability explanations and detect missing jurisdiction or registration details.',
+        ];
+
+    const filingProcessSummary = [
+      '1. Confirm applicability and prerequisites using your saved Business Profile and the official government portal references below.',
+      '2. Assemble required supporting documents and record metadata in the Compliance Document Vault.',
+      '3. Complete and submit the statutory application or return directly on the official government portal (VEPARI AI never submits forms to government portals on your behalf).',
+      '4. Record the acknowledgement/reference number, submission date, and follow-up dates in the Filings & Applications Tracker and add recurring deadlines to the Compliance Calendar.',
+    ];
+
+    const deadlineGuidance = refs
+      .filter((r) => r.deadlineRule || r.renewalRule)
+      .map(
+        (r) =>
+          `${r.title}: ${r.deadlineRule ?? 'Check official portal for exact due dates.'}${r.renewalRule ? ` Renewal: ${r.renewalRule}` : ''}`,
+      );
 
     return {
       mode: 'DETERMINISTIC_PREPARATION_HELPER',
       liveGenerativeAiStatus: 'UNAVAILABLE_NOT_CONFIGURED',
       statusMessage:
-        'Live generative AI compliance chat is not configured in this environment. Below is a deterministic preparation guide grounded in verified official portal references.',
+        'Live generative AI compliance chat is not configured in this environment. Below is a deterministic, profile-aware preparation guide grounded exclusively in VEPARI AI verified official portal references.',
       promptReceived: input.prompt,
       disclaimer: COMPLIANCE_LEGAL_DISCLAIMER,
+      ...(profileContext
+        ? {
+            profileContextUsed: {
+              profileId: profileContext.profileId,
+              businessName: profileContext.businessName,
+              countryCode: profileContext.countryCode,
+              jurisdiction: profileContext.jurisdiction,
+              entityType: profileContext.entityType,
+            },
+          }
+        : {}),
+      applicabilityExplanations,
+      missingBusinessInformation,
+      filingProcessSummary,
+      deadlineGuidance:
+        deadlineGuidance.length > 0
+          ? deadlineGuidance
+          : ['Confirm exact filing and renewal due dates directly on the official authority portals listed below.'],
+      verifiedVsUnverifiedNotice:
+        'Official portal URLs and requirement summaries below are curated from official government websites. Statutory penalty amounts, exact live fee schedules, and real-time circular amendments are marked UNAVAILABLE and must be verified on the official portal or with a licensed professional.',
       preparationSteps: [
-        'Confirm your exact business entity structure, jurisdiction, and turnover/headcount bands in Profile & Applicability.',
+        'Confirm your exact business entity structure, jurisdiction/subdivision, and turnover/headcount bands in Business Profile.',
         'Open the official government portal references below to verify current rules, active forms, fees, and statutory due dates.',
         'Organise required supporting document metadata inside your Private Document Vault before filing.',
-        'Track your submission reference number in Filings & Calendar and consult a qualified professional before relying on legal interpretations.',
+        'Track your submission reference number in Filings & Applications and consult a qualified professional before relying on legal interpretations.',
       ],
       documentChecklistHints,
       officialReferences: refs.map((r) => ({
@@ -2513,6 +3229,8 @@ export class ComplianceService {
       requirements,
       portals,
       changes,
+      notifications,
+      referrals,
     ] = await Promise.all([
       this.listProfiles(caller, idToken),
       this.listChecklists(caller, idToken),
@@ -2523,10 +3241,13 @@ export class ComplianceService {
       this.listRequirements(countryCode, idToken),
       this.listPortals(countryCode, idToken),
       this.listRegulatoryChanges(countryCode, idToken),
+      this.listNotifications(caller, idToken),
+      this.listReferrals(caller, idToken),
     ]);
 
-    const totalItems = checklists.reduce((acc, c) => acc + c.totalItems, 0);
-    const completedItems = checklists.reduce((acc, c) => acc + c.completedItems, 0);
+    const activeChecklists = checklists.filter((c) => c.status !== 'ARCHIVED');
+    const totalItems = activeChecklists.reduce((acc, c) => acc + c.totalItems, 0);
+    const completedItems = activeChecklists.reduce((acc, c) => acc + c.completedItems, 0);
     const checklistCompletionPercent =
       totalItems > 0 ? Math.round((completedItems / totalItems) * 100) : 0;
 
@@ -2543,6 +3264,8 @@ export class ComplianceService {
       activeRequirementsCount: requirements.length,
       activePortalsCount: portals.length,
       regulatoryChangesCount: changes.length,
+      unreadNotificationsCount: notifications.filter((n) => !n.read && !n.dismissed).length,
+      referralsCount: referrals.length,
       legalDisclaimer: COMPLIANCE_LEGAL_DISCLAIMER,
     };
   }

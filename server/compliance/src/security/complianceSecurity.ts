@@ -225,6 +225,34 @@ export function deriveDeadlineStatus(
   return 'SCHEDULED';
 }
 
+export function computeNextRecurrenceDate(
+  dueDate: string,
+  recurrence: ComplianceDeadlineRecord['recurrence'],
+): string | null {
+  if (!recurrence || recurrence === 'NONE') return null;
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dueDate);
+  if (!match) return null;
+  const year = Number(match[1]);
+  const monthIndex = Number(match[2]) - 1;
+  const day = Number(match[3]);
+  const monthsToAdd =
+    recurrence === 'MONTHLY'
+      ? 1
+      : recurrence === 'QUARTERLY'
+        ? 3
+        : recurrence === 'HALF_YEARLY'
+          ? 6
+          : 12;
+  const targetMonthTotal = year * 12 + monthIndex + monthsToAdd;
+  const nextYear = Math.floor(targetMonthTotal / 12);
+  const nextMonthIndex = targetMonthTotal % 12;
+  // Clamp day to last day of target month (e.g., Jan 31 + 1m -> Feb 28/29)
+  const lastDayOfTargetMonth = new Date(Date.UTC(nextYear, nextMonthIndex + 1, 0)).getUTCDate();
+  const clampedDay = Math.min(day, lastDayOfTargetMonth);
+  const nextDate = new Date(Date.UTC(nextYear, nextMonthIndex, clampedDay));
+  return nextDate.toISOString().slice(0, 10);
+}
+
 function escapeIcsText(val: string): string {
   return val
     .replace(/\\/g, '\\\\')

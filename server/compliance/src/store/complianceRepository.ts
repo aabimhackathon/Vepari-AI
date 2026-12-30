@@ -11,9 +11,13 @@ import type {
   ComplianceDocumentRecord,
   ComplianceDocumentVersionRecord,
   ComplianceFilingRecord,
+  ComplianceInAppNotificationRecord,
   CompliancePortalRecord,
   ComplianceProfileRecord,
+  ComplianceProfileVersionRecord,
+  ComplianceReferralRecord,
   ComplianceRegulatoryChangeRecord,
+  ComplianceRegulatoryChangeReviewRecord,
   ComplianceRenewalRecord,
   ComplianceRequirementRecord,
   ComplianceStorageReconciliationRecord,
@@ -25,6 +29,8 @@ export interface ComplianceStore {
   getProfile(profileId: string, idToken: string): Promise<ComplianceProfileRecord | null>;
   listProfilesByOwner(ownerUid: string, idToken: string): Promise<ComplianceProfileRecord[]>;
   saveProfile(profile: ComplianceProfileRecord, idToken: string, isCreate: boolean): Promise<void>;
+  saveProfileVersion?(version: ComplianceProfileVersionRecord, idToken: string): Promise<void>;
+  listProfileVersions?(profileId: string, ownerUid: string, idToken: string): Promise<ComplianceProfileVersionRecord[]>;
 
   listRequirements(countryCode: string | undefined, idToken?: string): Promise<ComplianceRequirementRecord[]>;
   getRequirement(requirementId: string, idToken?: string): Promise<ComplianceRequirementRecord | null>;
@@ -80,6 +86,17 @@ export interface ComplianceStore {
 
   listRegulatoryChanges(countryCode: string | undefined, idToken?: string): Promise<ComplianceRegulatoryChangeRecord[]>;
   saveRegulatoryChange(change: ComplianceRegulatoryChangeRecord, idToken: string, isCreate: boolean): Promise<void>;
+
+  saveChangeReview?(review: ComplianceRegulatoryChangeReviewRecord, idToken: string, isCreate: boolean): Promise<void>;
+  listChangeReviewsByOwner?(ownerUid: string, idToken: string): Promise<ComplianceRegulatoryChangeReviewRecord[]>;
+
+  saveNotification?(notification: ComplianceInAppNotificationRecord, idToken: string, isCreate: boolean): Promise<void>;
+  getNotification?(notificationId: string, idToken: string): Promise<ComplianceInAppNotificationRecord | null>;
+  listNotificationsByOwner?(ownerUid: string, idToken: string): Promise<ComplianceInAppNotificationRecord[]>;
+
+  saveReferral?(referral: ComplianceReferralRecord, idToken: string, isCreate: boolean): Promise<void>;
+  getReferral?(referralId: string, idToken: string): Promise<ComplianceReferralRecord | null>;
+  listReferralsByOwner?(ownerUid: string, idToken: string): Promise<ComplianceReferralRecord[]>;
 
   appendAuditLog(log: ComplianceAuditLogRecord, idToken: string): Promise<void>;
   listAuditLogsByActor(actorUid: string, idToken: string): Promise<ComplianceAuditLogRecord[]>;
@@ -172,6 +189,47 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
       );
     } catch (err) {
       mapStoreError(err, 'Failed to save compliance profile.');
+    }
+  }
+
+  async saveProfileVersion(
+    version: ComplianceProfileVersionRecord,
+    idToken: string,
+  ): Promise<void> {
+    try {
+      await this.client.commitWrites(
+        [
+          {
+            path: `complianceProfileVersions/${version.versionId}`,
+            data: stripUndefined(version as unknown as Record<string, unknown>),
+            serverTimestampFields: ['createdAt'],
+            currentDocument: { exists: false },
+          },
+        ],
+        idToken,
+      );
+    } catch (err) {
+      mapStoreError(err, 'Failed to save compliance profile version snapshot.');
+    }
+  }
+
+  async listProfileVersions(
+    profileId: string,
+    ownerUid: string,
+    idToken: string,
+  ): Promise<ComplianceProfileVersionRecord[]> {
+    try {
+      const rows = await this.client.queryCollection<ComplianceProfileVersionRecord>(
+        '',
+        'complianceProfileVersions',
+        { filter: { field: 'ownerUid', op: 'EQUAL', value: ownerUid }, limit: 200, idToken },
+      );
+      return rows
+        .map((r) => stripInternalId(r)!)
+        .filter((v) => v.profileId === profileId)
+        .sort((a, b) => b.versionNumber - a.versionNumber);
+    } catch (err) {
+      mapStoreError(err, 'Failed to list compliance profile versions.');
     }
   }
 
@@ -377,15 +435,27 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
     isCreate: boolean,
   ): Promise<void> {
     try {
+      const data = stripUndefined(item as unknown as Record<string, unknown>);
+      const mutableKeys = [
+        'title',
+        'notes',
+        'priority',
+        'status',
+        'dueDate',
+        'assigneeName',
+        'completionEvidence',
+        'linkedDocId',
+        'updatedAt',
+      ].filter((k) => k === 'updatedAt' || k in data);
       await this.client.commitWrites(
         [
           {
             path: `complianceChecklists/${item.checklistId}/items/${item.itemId}`,
-            data: stripUndefined(item as unknown as Record<string, unknown>),
+            data,
             serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
             ...(isCreate
               ? { currentDocument: { exists: false } }
-              : { updateMaskFields: ['title', 'notes', 'priority', 'status', 'dueDate', 'updatedAt'] }),
+              : { updateMaskFields: mutableKeys }),
           },
         ],
         idToken,
@@ -422,38 +492,42 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
 
   async saveDocument(doc: ComplianceDocumentRecord, idToken: string, isCreate: boolean): Promise<void> {
     try {
+      const data = stripUndefined(doc as unknown as Record<string, unknown>);
+      const mutableKeys = [
+        'title',
+        'category',
+        'fileName',
+        'mimeType',
+        'fileSizeBytes',
+        'storageRefUrl',
+        'storageProvider',
+        'storageObjectPath',
+        'sha256',
+        'currentVersion',
+        'sharedWithUids',
+        'visibility',
+        'status',
+        'issuedDate',
+        'expiryDate',
+        'checklistId',
+        'checklistItemId',
+        'renewalRequired',
+        'preparationNotes',
+        'retentionUntil',
+        'retentionHold',
+        'archivedAt',
+        'archiveReason',
+        'updatedAt',
+      ].filter((k) => k === 'updatedAt' || k in data);
       await this.client.commitWrites(
         [
           {
             path: `complianceDocuments/${doc.docId}`,
-            data: stripUndefined(doc as unknown as Record<string, unknown>),
+            data,
             serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
             ...(isCreate
               ? { currentDocument: { exists: false } }
-              : {
-                  updateMaskFields: [
-                    'title',
-                    'category',
-                    'fileName',
-                    'mimeType',
-                    'fileSizeBytes',
-                    'storageRefUrl',
-                    'storageProvider',
-                    'storageObjectPath',
-                    'sha256',
-                    'currentVersion',
-                    'sharedWithUids',
-                    'visibility',
-                    'status',
-                    'issuedDate',
-                    'expiryDate',
-                    'retentionUntil',
-                    'retentionHold',
-                    'archivedAt',
-                    'archiveReason',
-                    'updatedAt',
-                  ],
-                }),
+              : { updateMaskFields: mutableKeys }),
           },
         ],
         idToken,
@@ -676,15 +750,29 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
 
   async saveRenewal(renewal: ComplianceRenewalRecord, idToken: string, isCreate: boolean): Promise<void> {
     try {
+      const data = stripUndefined(renewal as unknown as Record<string, unknown>);
+      const mutableKeys = [
+        'category',
+        'title',
+        'expiryDate',
+        'reminderDaysBefore',
+        'reminderScheduleDays',
+        'checklistSteps',
+        'renewalHistory',
+        'lastRenewedAt',
+        'status',
+        'notes',
+        'updatedAt',
+      ].filter((k) => k === 'updatedAt' || k in data);
       await this.client.commitWrites(
         [
           {
             path: `complianceRenewals/${renewal.renewalId}`,
-            data: stripUndefined(renewal as unknown as Record<string, unknown>),
+            data,
             serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
             ...(isCreate
               ? { currentDocument: { exists: false } }
-              : { updateMaskFields: ['title', 'expiryDate', 'reminderDaysBefore', 'status', 'notes', 'updatedAt'] }),
+              : { updateMaskFields: mutableKeys }),
           },
         ],
         idToken,
@@ -721,28 +809,37 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
 
   async saveFiling(filing: ComplianceFilingRecord, idToken: string, isCreate: boolean): Promise<void> {
     try {
+      const data = stripUndefined(filing as unknown as Record<string, unknown>);
+      const mutableKeys = [
+        'recordType',
+        'filingCategory',
+        'title',
+        'portalUrl',
+        'periodLabel',
+        'referenceNumber',
+        'dueDate',
+        'submittedDate',
+        'followUpDate',
+        'expectedResponseDate',
+        'requiredDocuments',
+        'linkedDocIds',
+        'status',
+        'authorityVerificationStatus',
+        'remarks',
+        'rejectionReason',
+        'statusHistory',
+        'notes',
+        'updatedAt',
+      ].filter((k) => k === 'updatedAt' || k in data);
       await this.client.commitWrites(
         [
           {
             path: `complianceFilings/${filing.filingId}`,
-            data: stripUndefined(filing as unknown as Record<string, unknown>),
+            data,
             serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
             ...(isCreate
               ? { currentDocument: { exists: false } }
-              : {
-                  updateMaskFields: [
-                    'title',
-                    'portalUrl',
-                    'periodLabel',
-                    'referenceNumber',
-                    'dueDate',
-                    'submittedDate',
-                    'status',
-                    'authorityVerificationStatus',
-                    'notes',
-                    'updatedAt',
-                  ],
-                }),
+              : { updateMaskFields: mutableKeys }),
           },
         ],
         idToken,
@@ -783,15 +880,28 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
     isCreate: boolean,
   ): Promise<void> {
     try {
+      const data = stripUndefined(deadline as unknown as Record<string, unknown>);
+      const mutableKeys = [
+        'title',
+        'dueDate',
+        'category',
+        'priority',
+        'recurrence',
+        'reminderDaysBefore',
+        'completedAt',
+        'status',
+        'notes',
+        'updatedAt',
+      ].filter((k) => k === 'updatedAt' || k in data);
       await this.client.commitWrites(
         [
           {
             path: `complianceDeadlines/${deadline.deadlineId}`,
-            data: stripUndefined(deadline as unknown as Record<string, unknown>),
+            data,
             serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
             ...(isCreate
               ? { currentDocument: { exists: false } }
-              : { updateMaskFields: ['title', 'dueDate', 'category', 'status', 'notes', 'updatedAt'] }),
+              : { updateMaskFields: mutableKeys }),
           },
         ],
         idToken,
@@ -839,6 +949,168 @@ export class FirestoreRestComplianceRepository implements ComplianceStore {
       );
     } catch (err) {
       mapStoreError(err, 'Failed to save regulatory change record.');
+    }
+  }
+
+  async saveChangeReview(
+    review: ComplianceRegulatoryChangeReviewRecord,
+    idToken: string,
+    isCreate: boolean,
+  ): Promise<void> {
+    try {
+      const data = stripUndefined(review as unknown as Record<string, unknown>);
+      const mutableKeys = ['reviewStatus', 'impactNotes', 'reviewedAt', 'updatedAt'].filter(
+        (k) => k === 'updatedAt' || k in data,
+      );
+      await this.client.commitWrites(
+        [
+          {
+            path: `complianceChangeReviews/${review.reviewId}`,
+            data,
+            serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
+            ...(isCreate
+              ? { currentDocument: { exists: false } }
+              : { updateMaskFields: mutableKeys }),
+          },
+        ],
+        idToken,
+      );
+    } catch (err) {
+      mapStoreError(err, 'Failed to save regulatory change review.');
+    }
+  }
+
+  async listChangeReviewsByOwner(
+    ownerUid: string,
+    idToken: string,
+  ): Promise<ComplianceRegulatoryChangeReviewRecord[]> {
+    try {
+      const rows = await this.client.queryCollection<ComplianceRegulatoryChangeReviewRecord>(
+        '',
+        'complianceChangeReviews',
+        { filter: { field: 'ownerUid', op: 'EQUAL', value: ownerUid }, limit: 200, idToken },
+      );
+      return rows.map((r) => stripInternalId(r)!);
+    } catch (err) {
+      mapStoreError(err, 'Failed to list regulatory change reviews.');
+    }
+  }
+
+  async saveNotification(
+    notification: ComplianceInAppNotificationRecord,
+    idToken: string,
+    isCreate: boolean,
+  ): Promise<void> {
+    try {
+      const data = stripUndefined(notification as unknown as Record<string, unknown>);
+      await this.client.commitWrites(
+        [
+          {
+            path: `complianceNotifications/${notification.notificationId}`,
+            data,
+            serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
+            ...(isCreate
+              ? { currentDocument: { exists: false } }
+              : { updateMaskFields: ['read', 'dismissed', 'updatedAt'] }),
+          },
+        ],
+        idToken,
+      );
+    } catch (err) {
+      mapStoreError(err, 'Failed to save compliance notification.');
+    }
+  }
+
+  async getNotification(
+    notificationId: string,
+    idToken: string,
+  ): Promise<ComplianceInAppNotificationRecord | null> {
+    try {
+      const doc = await this.client.getDoc<ComplianceInAppNotificationRecord>(
+        `complianceNotifications/${notificationId}`,
+        idToken,
+      );
+      return stripInternalId(doc);
+    } catch (err) {
+      mapStoreError(err, 'Failed to read compliance notification.');
+    }
+  }
+
+  async listNotificationsByOwner(
+    ownerUid: string,
+    idToken: string,
+  ): Promise<ComplianceInAppNotificationRecord[]> {
+    try {
+      const rows = await this.client.queryCollection<ComplianceInAppNotificationRecord>(
+        '',
+        'complianceNotifications',
+        { filter: { field: 'ownerUid', op: 'EQUAL', value: ownerUid }, limit: 200, idToken },
+      );
+      return rows
+        .map((r) => stripInternalId(r)!)
+        .sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+    } catch (err) {
+      mapStoreError(err, 'Failed to list compliance notifications.');
+    }
+  }
+
+  async saveReferral(
+    referral: ComplianceReferralRecord,
+    idToken: string,
+    isCreate: boolean,
+  ): Promise<void> {
+    try {
+      const data = stripUndefined(referral as unknown as Record<string, unknown>);
+      const mutableKeys = [
+        'organisationName',
+        'status',
+        'followUpDate',
+        'notes',
+        'statusHistory',
+        'updatedAt',
+      ].filter((k) => k === 'updatedAt' || k in data);
+      await this.client.commitWrites(
+        [
+          {
+            path: `complianceReferrals/${referral.referralId}`,
+            data,
+            serverTimestampFields: isCreate ? ['createdAt', 'updatedAt'] : ['updatedAt'],
+            ...(isCreate
+              ? { currentDocument: { exists: false } }
+              : { updateMaskFields: mutableKeys }),
+          },
+        ],
+        idToken,
+      );
+    } catch (err) {
+      mapStoreError(err, 'Failed to save compliance referral.');
+    }
+  }
+
+  async getReferral(referralId: string, idToken: string): Promise<ComplianceReferralRecord | null> {
+    try {
+      const doc = await this.client.getDoc<ComplianceReferralRecord>(
+        `complianceReferrals/${referralId}`,
+        idToken,
+      );
+      return stripInternalId(doc);
+    } catch (err) {
+      mapStoreError(err, 'Failed to read compliance referral.');
+    }
+  }
+
+  async listReferralsByOwner(ownerUid: string, idToken: string): Promise<ComplianceReferralRecord[]> {
+    try {
+      const rows = await this.client.queryCollection<ComplianceReferralRecord>(
+        '',
+        'complianceReferrals',
+        { filter: { field: 'ownerUid', op: 'EQUAL', value: ownerUid }, limit: 200, idToken },
+      );
+      return rows
+        .map((r) => stripInternalId(r)!)
+        .sort((a, b) => (a.updatedAt < b.updatedAt ? 1 : -1));
+    } catch (err) {
+      mapStoreError(err, 'Failed to list compliance referrals.');
     }
   }
 
