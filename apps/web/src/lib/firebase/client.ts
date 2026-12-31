@@ -5,6 +5,7 @@ import {
   doc,
   getDocFromServer,
   getFirestore,
+  initializeFirestore,
   type Firestore,
 } from 'firebase/firestore';
 import { getFirebaseRuntimeConfig } from './config.ts';
@@ -55,7 +56,22 @@ export function getFirebaseFirestore(): Firestore | null {
   if (!app || !cfg.firestoreDatabaseId) return null;
   if (!cachedDb) {
     // Explicit named database ID required (never rely on '(default)').
-    cachedDb = getFirestore(app, cfg.firestoreDatabaseId);
+    // In browser environments behind proxies/iframes (including preview hosts),
+    // WebChannel streaming responses can buffer indefinitely until Firestore's
+    // 10-second offline timeout fires. Forcing long-polling avoids stalled streams.
+    if (typeof window !== 'undefined') {
+      try {
+        cachedDb = initializeFirestore(
+          app,
+          { experimentalForceLongPolling: true },
+          cfg.firestoreDatabaseId,
+        );
+      } catch {
+        cachedDb = getFirestore(app, cfg.firestoreDatabaseId);
+      }
+    } else {
+      cachedDb = getFirestore(app, cfg.firestoreDatabaseId);
+    }
     connectEmulatorsIfEnabled(null, cachedDb);
   }
   return cachedDb;
@@ -88,6 +104,9 @@ export function handleFirestoreError(
 export async function testConnection(): Promise<boolean> {
   if (connectionTestStarted) {
     return true;
+  }
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+    return false;
   }
   connectionTestStarted = true;
   const db = getFirebaseFirestore();

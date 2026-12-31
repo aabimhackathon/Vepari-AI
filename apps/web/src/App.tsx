@@ -1,57 +1,113 @@
-import { Suspense, lazy } from 'react';
+import { Suspense, lazy, type ComponentType } from 'react';
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { SiteLayout } from './components/SiteLayout.tsx';
 import { WorkspaceLayout } from './components/WorkspaceLayout.tsx';
 import { AuthProvider } from './context/AuthContext.tsx';
 import { AdminGuard, ProtectedRoute } from './components/auth/AuthGuards.tsx';
 import { LoadingFallback, SiteErrorBoundary } from './components/SystemStates.tsx';
+import HomePage from './pages/HomePage.tsx';
 
-const HomePage = lazy(() => import('./pages/HomePage.tsx'));
-const PlatformSection = lazy(() => import('./pages/PlatformSection.tsx'));
-const MultilingualPage = lazy(() => import('./pages/MultilingualPage.tsx'));
-const JourneySection = lazy(() => import('./pages/JourneySection.tsx'));
-const NetworkSection = lazy(() => import('./pages/NetworkSection.tsx'));
-const SolutionsSection = lazy(() => import('./pages/SolutionsSection.tsx'));
-const AboutLegalSection = lazy(() => import('./pages/AboutLegalSection.tsx'));
-const ResourcesPage = lazy(() =>
+const CHUNK_RELOAD_KEY = 'vepari-chunk-reload-attempted';
+
+function isDynamicImportError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const msg = err.message.toLowerCase();
+  return (
+    msg.includes('failed to fetch dynamically imported module') ||
+    msg.includes('importing a module script failed') ||
+    msg.includes('error loading dynamically imported module') ||
+    msg.includes('loading chunk')
+  );
+}
+
+function lazyWithRetry<T extends ComponentType<any>>(
+  importer: () => Promise<{ default: T }>,
+) {
+  return lazy(async () => {
+    const delays = [350, 900];
+    let lastError: unknown;
+    for (let attempt = 0; attempt <= delays.length; attempt += 1) {
+      try {
+        const mod = await importer();
+        if (typeof window !== 'undefined') {
+          try {
+            window.sessionStorage.removeItem(CHUNK_RELOAD_KEY);
+          } catch {
+            // ignore storage restrictions
+          }
+        }
+        return mod;
+      } catch (err) {
+        lastError = err;
+        if (!isDynamicImportError(err) || attempt === delays.length) {
+          break;
+        }
+        await new Promise((resolve) => window.setTimeout(resolve, delays[attempt]));
+      }
+    }
+
+    if (typeof window !== 'undefined' && isDynamicImportError(lastError)) {
+      try {
+        const alreadyReloaded = window.sessionStorage.getItem(CHUNK_RELOAD_KEY) === '1';
+        if (!alreadyReloaded) {
+          window.sessionStorage.setItem(CHUNK_RELOAD_KEY, '1');
+          window.location.reload();
+          return new Promise<{ default: T }>(() => {});
+        }
+      } catch {
+        // fall through to error boundary
+      }
+    }
+
+    throw lastError;
+  });
+}
+
+const PlatformSection = lazyWithRetry(() => import('./pages/PlatformSection.tsx'));
+const MultilingualPage = lazyWithRetry(() => import('./pages/MultilingualPage.tsx'));
+const JourneySection = lazyWithRetry(() => import('./pages/JourneySection.tsx'));
+const NetworkSection = lazyWithRetry(() => import('./pages/NetworkSection.tsx'));
+const SolutionsSection = lazyWithRetry(() => import('./pages/SolutionsSection.tsx'));
+const AboutLegalSection = lazyWithRetry(() => import('./pages/AboutLegalSection.tsx'));
+const ResourcesPage = lazyWithRetry(() =>
   import('./pages/ResourcesPage.tsx').then((m) => ({ default: m.ResourcesPage })),
 );
-const ResourceTopicPage = lazy(() => import('./pages/ResourceTopicPage.tsx'));
-const UpdatesPage = lazy(() => import('./pages/UpdatesPage.tsx'));
-const ContactPage = lazy(() => import('./pages/ContactPage.tsx'));
-const NotFoundPage = lazy(() => import('./pages/NotFoundPage.tsx'));
+const ResourceTopicPage = lazyWithRetry(() => import('./pages/ResourceTopicPage.tsx'));
+const UpdatesPage = lazyWithRetry(() => import('./pages/UpdatesPage.tsx'));
+const ContactPage = lazyWithRetry(() => import('./pages/ContactPage.tsx'));
+const NotFoundPage = lazyWithRetry(() => import('./pages/NotFoundPage.tsx'));
 
-const SignInPage = lazy(() => import('./pages/auth/SignInPage.tsx'));
-const RegisterPage = lazy(() => import('./pages/auth/RegisterPage.tsx'));
-const VerifyEmailPage = lazy(() => import('./pages/auth/VerifyEmailPage.tsx'));
-const ResetPasswordPage = lazy(() => import('./pages/auth/ResetPasswordPage.tsx'));
-const WorkspaceEntryPage = lazy(() => import('./pages/app/WorkspaceEntryPage.tsx'));
-const DashboardPage = lazy(() => import('./pages/app/DashboardPage.tsx'));
-const OnboardingPage = lazy(() => import('./pages/app/OnboardingPage.tsx'));
-const JoinInvitePage = lazy(() => import('./pages/app/JoinInvitePage.tsx'));
-const CompanySettingsPage = lazy(() => import('./pages/app/CompanySettingsPage.tsx'));
-const TeamPage = lazy(() => import('./pages/app/TeamPage.tsx'));
-const AccountingPage = lazy(() => import('./pages/app/AccountingPage.tsx'));
-const SalesPage = lazy(() => import('./pages/app/SalesPage.tsx'));
-const ExpensesPage = lazy(() => import('./pages/app/ExpensesPage.tsx'));
-const CreditPage = lazy(() => import('./pages/app/CreditPage.tsx'));
-const PaperworkPage = lazy(() => import('./pages/app/PaperworkPage.tsx'));
-const CompliancePage = lazy(() => import('./pages/app/CompliancePage.tsx'));
-const CapitalPage = lazy(() => import('./pages/app/CapitalPage.tsx'));
-const MentorshipPage = lazy(() => import('./pages/app/MentorshipPage.tsx'));
-const NetworkPage = lazy(() => import('./pages/app/NetworkPage.tsx'));
-const ExplorePage = lazy(() => import('./pages/app/ExplorePage.tsx'));
-const EstablishPage = lazy(() => import('./pages/app/EstablishPage.tsx'));
-const GrowPage = lazy(() => import('./pages/app/GrowPage.tsx'));
-const CoFounderPage = lazy(() => import('./pages/app/CoFounderPage.tsx'));
-const NotificationsPage = lazy(() => import('./pages/app/NotificationsPage.tsx'));
-const MarketsPage = lazy(() => import('./pages/app/MarketsPage.tsx'));
-const IntelligencePage = lazy(() => import('./pages/app/IntelligencePage.tsx'));
-const MonitoringPage = lazy(() => import('./pages/app/MonitoringPage.tsx'));
-const IndustryDirectoryPage = lazy(() => import('./pages/app/IndustryDirectoryPage.tsx'));
-const IdeaLabPage = lazy(() => import('./pages/app/IdeaLabPage.tsx'));
-const EdpPage = lazy(() => import('./pages/app/EdpPage.tsx'));
-const AdminConsolePage = lazy(() => import('./pages/app/AdminConsolePage.tsx'));
+const SignInPage = lazyWithRetry(() => import('./pages/auth/SignInPage.tsx'));
+const RegisterPage = lazyWithRetry(() => import('./pages/auth/RegisterPage.tsx'));
+const VerifyEmailPage = lazyWithRetry(() => import('./pages/auth/VerifyEmailPage.tsx'));
+const ResetPasswordPage = lazyWithRetry(() => import('./pages/auth/ResetPasswordPage.tsx'));
+const WorkspaceEntryPage = lazyWithRetry(() => import('./pages/app/WorkspaceEntryPage.tsx'));
+const DashboardPage = lazyWithRetry(() => import('./pages/app/DashboardPage.tsx'));
+const OnboardingPage = lazyWithRetry(() => import('./pages/app/OnboardingPage.tsx'));
+const JoinInvitePage = lazyWithRetry(() => import('./pages/app/JoinInvitePage.tsx'));
+const CompanySettingsPage = lazyWithRetry(() => import('./pages/app/CompanySettingsPage.tsx'));
+const TeamPage = lazyWithRetry(() => import('./pages/app/TeamPage.tsx'));
+const AccountingPage = lazyWithRetry(() => import('./pages/app/AccountingPage.tsx'));
+const SalesPage = lazyWithRetry(() => import('./pages/app/SalesPage.tsx'));
+const ExpensesPage = lazyWithRetry(() => import('./pages/app/ExpensesPage.tsx'));
+const CreditPage = lazyWithRetry(() => import('./pages/app/CreditPage.tsx'));
+const PaperworkPage = lazyWithRetry(() => import('./pages/app/PaperworkPage.tsx'));
+const CompliancePage = lazyWithRetry(() => import('./pages/app/CompliancePage.tsx'));
+const CapitalPage = lazyWithRetry(() => import('./pages/app/CapitalPage.tsx'));
+const MentorshipPage = lazyWithRetry(() => import('./pages/app/MentorshipPage.tsx'));
+const NetworkPage = lazyWithRetry(() => import('./pages/app/NetworkPage.tsx'));
+const ExplorePage = lazyWithRetry(() => import('./pages/app/ExplorePage.tsx'));
+const EstablishPage = lazyWithRetry(() => import('./pages/app/EstablishPage.tsx'));
+const GrowPage = lazyWithRetry(() => import('./pages/app/GrowPage.tsx'));
+const CoFounderPage = lazyWithRetry(() => import('./pages/app/CoFounderPage.tsx'));
+const NotificationsPage = lazyWithRetry(() => import('./pages/app/NotificationsPage.tsx'));
+const MarketsPage = lazyWithRetry(() => import('./pages/app/MarketsPage.tsx'));
+const IntelligencePage = lazyWithRetry(() => import('./pages/app/IntelligencePage.tsx'));
+const MonitoringPage = lazyWithRetry(() => import('./pages/app/MonitoringPage.tsx'));
+const IndustryDirectoryPage = lazyWithRetry(() => import('./pages/app/IndustryDirectoryPage.tsx'));
+const IdeaLabPage = lazyWithRetry(() => import('./pages/app/IdeaLabPage.tsx'));
+const EdpPage = lazyWithRetry(() => import('./pages/app/EdpPage.tsx'));
+const AdminConsolePage = lazyWithRetry(() => import('./pages/app/AdminConsolePage.tsx'));
 
 const PLATFORM_PATHS = [
   '/platform',

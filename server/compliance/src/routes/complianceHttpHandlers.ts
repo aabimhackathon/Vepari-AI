@@ -19,11 +19,13 @@ function sendJson(
   status: number,
   body: unknown,
   corsOrigin: string | null,
+  extraHeaders?: Record<string, string>,
 ): void {
   const headers: Record<string, string> = {
     'Content-Type': 'application/json; charset=utf-8',
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-store',
+    ...(extraHeaders ?? {}),
   };
   if (corsOrigin) {
     headers['Access-Control-Allow-Origin'] = corsOrigin;
@@ -33,6 +35,21 @@ function sendJson(
   }
   res.writeHead(status, headers);
   res.end(JSON.stringify(body));
+}
+
+function sendNoContent(res: ServerResponse, corsOrigin: string | null): void {
+  const headers: Record<string, string> = {
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  };
+  if (corsOrigin) {
+    headers['Access-Control-Allow-Origin'] = corsOrigin;
+    headers['Vary'] = 'Origin';
+    headers['Access-Control-Allow-Methods'] = 'GET,POST,PATCH,DELETE,OPTIONS';
+    headers['Access-Control-Allow-Headers'] = 'Authorization,Content-Type';
+  }
+  res.writeHead(204, headers);
+  res.end();
 }
 
 function sendBinary(
@@ -78,6 +95,73 @@ function sendIcs(res: ServerResponse, icsBody: string, corsOrigin: string | null
 }
 
 async function readJsonBody(req: IncomingMessage, maxBytes: number = MAX_BODY_BYTES): Promise<unknown> {
+  const preParsed = (req as IncomingMessage & { readonly body?: unknown }).body;
+  if (preParsed !== undefined && req.readableEnded) {
+    if (typeof preParsed === 'string') {
+      const byteLen = Buffer.byteLength(preParsed, 'utf8');
+      if (byteLen > maxBytes) {
+        throw new ComplianceError(
+          {
+            code: 'PAYLOAD_TOO_LARGE',
+            message:
+              maxBytes === MAX_UPLOAD_BODY_BYTES
+                ? 'Inline upload payload exceeds 3 MB serverless proxy ceiling. Use /api/compliance/documents/upload-sessions for direct transfer up to 10 MB.'
+                : 'Request payload exceeds 128 KB limit.',
+          },
+          413,
+        );
+      }
+      if (byteLen === 0) return {};
+      try {
+        return JSON.parse(preParsed);
+      } catch {
+        throw new ComplianceError(
+          { code: 'VALIDATION_ERROR', message: 'Request body must be valid JSON.' },
+          400,
+        );
+      }
+    }
+    if (Buffer.isBuffer(preParsed)) {
+      if (preParsed.length > maxBytes) {
+        throw new ComplianceError(
+          {
+            code: 'PAYLOAD_TOO_LARGE',
+            message:
+              maxBytes === MAX_UPLOAD_BODY_BYTES
+                ? 'Inline upload payload exceeds 3 MB serverless proxy ceiling. Use /api/compliance/documents/upload-sessions for direct transfer up to 10 MB.'
+                : 'Request payload exceeds 128 KB limit.',
+          },
+          413,
+        );
+      }
+      if (preParsed.length === 0) return {};
+      try {
+        return JSON.parse(preParsed.toString('utf8'));
+      } catch {
+        throw new ComplianceError(
+          { code: 'VALIDATION_ERROR', message: 'Request body must be valid JSON.' },
+          400,
+        );
+      }
+    }
+    if (preParsed !== null && typeof preParsed === 'object') {
+      const serializedBytes = Buffer.byteLength(JSON.stringify(preParsed), 'utf8');
+      if (serializedBytes > maxBytes) {
+        throw new ComplianceError(
+          {
+            code: 'PAYLOAD_TOO_LARGE',
+            message:
+              maxBytes === MAX_UPLOAD_BODY_BYTES
+                ? 'Inline upload payload exceeds 3 MB serverless proxy ceiling. Use /api/compliance/documents/upload-sessions for direct transfer up to 10 MB.'
+                : 'Request payload exceeds 128 KB limit.',
+          },
+          413,
+        );
+      }
+      return preParsed;
+    }
+  }
+
   const chunks: Buffer[] = [];
   let total = 0;
   for await (const chunk of req) {
@@ -117,44 +201,139 @@ export interface ComplianceHandlerDependencies {
   readonly extraAllowedOrigins?: readonly string[];
 }
 
+function safeDecodeSegment(raw: string): string {
+  try {
+    return decodeURIComponent(raw);
+  } catch {
+    return raw;
+  }
+}
+
+function normalizeComplianceSubpath(raw: string): string {
+  const withoutQuery = raw.split('?')[0].split('#')[0];
+  const decoded = safeDecodeSegment(withoutQuery);
+  const stripped = decoded
+    .replace(/^\/?api\/compliance(?:\/index)?\/?/i, '')
+    .replace(/^\/+|\/+$/g, '');
+  if (!stripped || stripped === 'index') return '';
+  return stripped
+    .split('/')
+    .map((segment) => safeDecodeSegment(segment).trim())
+    .filter((segment) => segment.length > 0)
+    .join('/');
+}
+
 export function resolveComplianceRoutePath(
   req: Pick<IncomingMessage, 'url' | 'headers'>,
   url: URL,
 ): string {
   // 1. Direct path invocation (/api/compliance/<subpath>)
-  const pathnameStripped = url.pathname
-    .replace(/^\/api\/compliance(?:\/index)?\/?/, '')
-    .replace(/^\/+|\/+$/g, '');
+  const pathnameStripped = normalizeComplianceSubpath(url.pathname);
   if (pathnameStripped.length > 0) {
     return pathnameStripped;
   }
 
-  // 2. Vercel rewrite parameter (/api/compliance?complianceRoute=storage/status)
+  // 2. Vercel rewrite parameter (/api/compliance?complianceRoute=storage/status or repeated params)
   const rewrittenSegments = url.searchParams
     .getAll('complianceRoute')
-    .flatMap((segment) => segment.split('/'))
+    .flatMap((segment) => normalizeComplianceSubpath(segment).split('/'))
     .map((segment) => segment.trim())
     .filter((segment) => segment.length > 0);
   if (rewrittenSegments.length > 0) {
     return rewrittenSegments.join('/');
   }
 
-  // 3. Vercel routing header fallback (if req.url was flattened without query param)
-  for (const headerName of ['x-vercel-original-path', 'x-invoke-path', 'x-matched-path'] as const) {
+  // 3. Vercel internal route-match header (e.g. x-now-route-matches: 1=storage%2Fstatus)
+  const rawRouteMatches = req.headers['x-now-route-matches'];
+  const routeMatchesVal = Array.isArray(rawRouteMatches) ? rawRouteMatches[0] : rawRouteMatches;
+  if (typeof routeMatchesVal === 'string' && routeMatchesVal.trim().length > 0) {
+    const matchParams = new URLSearchParams(routeMatchesVal);
+    const candidate = matchParams.get('complianceRoute') ?? matchParams.get('1');
+    if (candidate) {
+      const normalized = normalizeComplianceSubpath(candidate);
+      if (normalized.length > 0) {
+        return normalized;
+      }
+    }
+  }
+
+  // 4. Vercel / proxy original-path header fallback
+  for (const headerName of [
+    'x-vercel-original-path',
+    'x-invoke-path',
+    'x-matched-path',
+    'x-forwarded-uri',
+    'x-original-url',
+  ] as const) {
     const rawHeader = req.headers[headerName];
     const headerVal = Array.isArray(rawHeader) ? rawHeader[0] : rawHeader;
     if (typeof headerVal === 'string' && headerVal.startsWith('/api/compliance/')) {
-      const fromHeader = headerVal
-        .split('?')[0]
-        .replace(/^\/api\/compliance(?:\/index)?\/?/, '')
-        .replace(/^\/+|\/+$/g, '');
-      if (fromHeader.length > 0 && fromHeader !== 'index') {
+      const fromHeader = normalizeComplianceSubpath(headerVal);
+      if (fromHeader.length > 0) {
         return fromHeader;
       }
     }
   }
 
   return '';
+}
+
+function allowedMethodsForComplianceRoute(routePath: string, parts: readonly string[]): readonly string[] {
+  const staticMethods: Record<string, readonly string[]> = {
+    summary: ['GET'],
+    'cross-pillar': ['GET'],
+    jurisdictions: ['GET'],
+    'document-catalog': ['GET'],
+    requirements: ['GET'],
+    'admin/requirements': ['POST'],
+    portals: ['GET'],
+    'admin/portals': ['POST'],
+    'regulatory-changes': ['GET'],
+    'regulatory-changes/assessed': ['GET'],
+    'admin/regulatory-changes': ['POST'],
+    profiles: ['GET', 'POST'],
+    assessments: ['GET'],
+    checklists: ['GET', 'POST'],
+    'storage/status': ['GET'],
+    'storage/reconciliation': ['GET'],
+    documents: ['GET', 'POST'],
+    'documents/upload-sessions': ['POST'],
+    'documents/upload': ['POST'],
+    renewals: ['GET', 'POST'],
+    filings: ['GET', 'POST'],
+    deadlines: ['GET', 'POST'],
+    'calendar.ics': ['GET'],
+    notifications: ['GET'],
+    'referrals/directory': ['GET'],
+    referrals: ['GET', 'POST'],
+    'audit-logs': ['GET'],
+    'ai-assist': ['POST'],
+  };
+  if (staticMethods[routePath]) return staticMethods[routePath];
+
+  if (parts.length === 3 && parts[0] === 'regulatory-changes' && parts[2] === 'review') return ['POST'];
+  if (parts.length === 3 && parts[0] === 'profiles' && parts[2] === 'assess') return ['POST'];
+  if (parts.length === 3 && parts[0] === 'profiles' && parts[2] === 'versions') return ['GET'];
+  if (parts.length === 2 && parts[0] === 'checklists') return ['PATCH'];
+  if (parts.length === 3 && parts[0] === 'checklists' && parts[2] === 'items') return ['GET', 'POST'];
+  if (parts.length === 4 && parts[0] === 'checklists' && parts[2] === 'items') return ['PATCH'];
+  if (parts.length === 4 && parts[0] === 'documents' && parts[1] === 'upload-sessions' && (parts[3] === 'finalize' || parts[3] === 'abort')) return ['POST'];
+  if (parts.length === 3 && parts[0] === 'documents' && parts[2] === 'version-sessions') return ['POST'];
+  if (parts.length === 2 && parts[0] === 'documents') return ['GET', 'PATCH', 'DELETE'];
+  if (parts.length === 3 && parts[0] === 'documents' && parts[2] === 'versions') return ['GET', 'POST'];
+  if (parts.length === 3 && parts[0] === 'documents' && (parts[2] === 'download' || parts[2] === 'preview')) return ['GET'];
+  if (parts.length === 3 && parts[0] === 'documents' && parts[2] === 'download-ticket') return ['POST'];
+  if (parts.length === 3 && parts[0] === 'documents' && parts[2] === 'share') return ['POST'];
+  if (parts.length === 4 && parts[0] === 'documents' && parts[2] === 'share') return ['DELETE'];
+  if (parts.length === 3 && parts[0] === 'documents' && parts[2] === 'archive') return ['POST'];
+  if (parts.length === 3 && parts[0] === 'documents' && parts[2] === 'access-logs') return ['GET'];
+  if (parts.length === 2 && parts[0] === 'renewals') return ['PATCH'];
+  if (parts.length === 2 && parts[0] === 'filings') return ['PATCH'];
+  if (parts.length === 2 && parts[0] === 'deadlines') return ['PATCH'];
+  if (parts.length === 2 && parts[0] === 'notifications') return ['PATCH'];
+  if (parts.length === 2 && parts[0] === 'referrals') return ['PATCH'];
+
+  return [];
 }
 
 export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies) {
@@ -182,7 +361,7 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
     }
 
     if (req.method === 'OPTIONS') {
-      sendJson(res, 204, {}, corsOrigin);
+      sendNoContent(res, corsOrigin);
       return;
     }
 
@@ -638,6 +817,24 @@ export function createComplianceApiHandler(deps?: ComplianceHandlerDependencies)
         const body = await readJsonBody(req);
         const data = await service.getAiPreparationAssistance(idToken, body, caller);
         sendJson(res, 200, { data }, corsOrigin);
+        return;
+      }
+
+      const allowedMethods = allowedMethodsForComplianceRoute(routePath, parts);
+      if (allowedMethods.length > 0) {
+        const allowHeader = [...allowedMethods, 'OPTIONS'].join(', ');
+        sendJson(
+          res,
+          405,
+          {
+            error: {
+              code: 'METHOD_NOT_ALLOWED',
+              message: `Method ${method} is not allowed on /api/compliance/${routePath}. Allowed: ${allowedMethods.join(', ')}.`,
+            },
+          },
+          corsOrigin,
+          { Allow: allowHeader },
+        );
         return;
       }
 

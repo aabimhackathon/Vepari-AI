@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
   AlertTriangle,
@@ -113,12 +113,17 @@ export function ComplianceDashboardWorkspace() {
     readonly title: string;
   } | null>(null);
 
+  const changesProfileIdRef = useRef(changesProfileId);
+  useEffect(() => {
+    changesProfileIdRef.current = changesProfileId;
+  }, [changesProfileId]);
+
   const loadJurisdictionCountry = useCallback(async (countryCode: string) => {
     try {
       const dir = await complianceApiClient.getJurisdictions(countryCode);
       setJurisdictionDir(dir);
-    } catch {
-      // Keep previous jurisdiction directory on transient error
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'Unable to load jurisdiction directory.');
     }
   }, []);
 
@@ -128,6 +133,27 @@ export function ComplianceDashboardWorkspace() {
     setError(null);
     try {
       const cc = countryFilter === 'ALL' ? undefined : countryFilter;
+      const activeChangesProfileId = changesProfileIdRef.current || undefined;
+      const results = await Promise.allSettled([
+        complianceApiClient.getSummary(cc),
+        complianceApiClient.getCrossPillar(),
+        complianceApiClient.getJurisdictions(cc ?? 'IN'),
+        complianceApiClient.listRequirements(cc),
+        complianceApiClient.listPortals(cc),
+        complianceApiClient.listDocumentCatalog(cc),
+        complianceApiClient.listRegulatoryChangesAssessed(cc, activeChangesProfileId),
+        complianceApiClient.listProfiles(),
+        complianceApiClient.listChecklists(),
+        complianceApiClient.listDocuments(),
+        complianceApiClient.listRenewals(),
+        complianceApiClient.listFilings(),
+        complianceApiClient.listDeadlines(),
+        complianceApiClient.listNotifications(),
+        complianceApiClient.getReferralDirectory(),
+        complianceApiClient.listReferrals(),
+        complianceApiClient.getStorageStatus(),
+      ]);
+
       const [
         sumRes,
         xpRes,
@@ -146,54 +172,70 @@ export function ComplianceDashboardWorkspace() {
         refDirRes,
         refRes,
         storageRes,
-      ] = await Promise.all([
-        complianceApiClient.getSummary(cc),
-        complianceApiClient.getCrossPillar(),
-        complianceApiClient.getJurisdictions(cc ?? 'IN'),
-        complianceApiClient.listRequirements(cc),
-        complianceApiClient.listPortals(cc),
-        complianceApiClient.listDocumentCatalog(cc),
-        complianceApiClient.listRegulatoryChangesAssessed(cc, changesProfileId || undefined),
-        complianceApiClient.listProfiles(),
-        complianceApiClient.listChecklists(),
-        complianceApiClient.listDocuments(),
-        complianceApiClient.listRenewals(),
-        complianceApiClient.listFilings(),
-        complianceApiClient.listDeadlines(),
-        complianceApiClient.listNotifications(),
-        complianceApiClient.getReferralDirectory(),
-        complianceApiClient.listReferrals(),
-        complianceApiClient.getStorageStatus().catch(() => null),
-      ]);
-      setSummary(sumRes);
-      setCrossPillar(xpRes);
-      setJurisdictionDir(jurRes);
-      setRequirements(reqRes);
-      setPortals(prtRes);
-      setDocumentCatalog(catRes);
-      setAssessedChanges(chgRes);
-      setProfiles(profRes);
-      setChecklists(chkRes);
-      setDocuments(docRes);
-      setRenewals(renRes);
-      setFilings(filRes);
-      setDeadlines(ddlRes);
-      setNotifications(ntfRes);
-      setReferralDir(refDirRes);
-      setReferrals(refRes);
-      setStorageStatus(storageRes);
-      if (chkRes.length > 0 && !selectedChecklistId) {
-        setSelectedChecklistId(chkRes[0].checklistId);
+      ] = results;
+
+      if (sumRes.status === 'fulfilled') setSummary(sumRes.value);
+      if (xpRes.status === 'fulfilled') setCrossPillar(xpRes.value);
+      if (jurRes.status === 'fulfilled') setJurisdictionDir(jurRes.value);
+      if (reqRes.status === 'fulfilled') setRequirements(reqRes.value);
+      if (prtRes.status === 'fulfilled') setPortals(prtRes.value);
+      if (catRes.status === 'fulfilled') setDocumentCatalog(catRes.value);
+      if (chgRes.status === 'fulfilled') setAssessedChanges(chgRes.value);
+      if (profRes.status === 'fulfilled') {
+        setProfiles(profRes.value);
+        setChangesProfileId((prev) =>
+          prev && profRes.value.some((p) => p.profileId === prev)
+            ? prev
+            : (profRes.value[0]?.profileId ?? ''),
+        );
       }
-      if (profRes.length > 0 && !changesProfileId) {
-        setChangesProfileId(profRes[0].profileId);
+      if (chkRes.status === 'fulfilled') {
+        setChecklists(chkRes.value);
+        setSelectedChecklistId((prev) =>
+          prev && chkRes.value.some((c) => c.checklistId === prev)
+            ? prev
+            : (chkRes.value[0]?.checklistId ?? null),
+        );
+      }
+      if (docRes.status === 'fulfilled') setDocuments(docRes.value);
+      if (renRes.status === 'fulfilled') setRenewals(renRes.value);
+      if (filRes.status === 'fulfilled') setFilings(filRes.value);
+      if (ddlRes.status === 'fulfilled') setDeadlines(ddlRes.value);
+      if (ntfRes.status === 'fulfilled') setNotifications(ntfRes.value);
+      if (refDirRes.status === 'fulfilled') setReferralDir(refDirRes.value);
+      if (refRes.status === 'fulfilled') setReferrals(refRes.value);
+      if (storageRes.status === 'fulfilled') {
+        setStorageStatus(storageRes.value);
+      } else {
+        setStorageStatus(null);
+      }
+
+      // Collect and deduplicate any real failures across the 16 primary workspace endpoints
+      // (storage/status is optional when external Backblaze B2 storage is deferred).
+      const primaryResults = results.slice(0, 16);
+      const uniqueErrors: string[] = [];
+      const seen = new Set<string>();
+      for (const r of primaryResults) {
+        if (r.status === 'rejected') {
+          const msg =
+            r.reason instanceof Error
+              ? r.reason.message
+              : 'Unable to load compliance workspace data.';
+          if (!seen.has(msg)) {
+            seen.add(msg);
+            uniqueErrors.push(msg);
+          }
+        }
+      }
+      if (uniqueErrors.length > 0) {
+        setError(uniqueErrors.join(' '));
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Unable to load compliance workspace data.');
     } finally {
       setBusy(false);
     }
-  }, [countryFilter, emailVerified, selectedChecklistId, changesProfileId]);
+  }, [countryFilter, emailVerified]);
 
   useEffect(() => {
     void loadAll();
@@ -204,10 +246,21 @@ export function ComplianceDashboardWorkspace() {
       setChecklistItems([]);
       return;
     }
+    let cancelled = false;
     void complianceApiClient
       .listChecklistItems(selectedChecklistId)
-      .then(setChecklistItems)
-      .catch(() => setChecklistItems([]));
+      .then((items) => {
+        if (!cancelled) setChecklistItems(items);
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setChecklistItems([]);
+          setError(err instanceof Error ? err.message : 'Unable to load checklist items.');
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [selectedChecklistId, emailVerified]);
 
   const handleAssessProfile = async (profileId: string) => {

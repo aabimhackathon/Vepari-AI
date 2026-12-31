@@ -408,9 +408,10 @@ test('Phase 11 end-to-end durable Firestore persistence across two service insta
     category: 'TAX',
   });
   assert.equal(deadline.status, 'OVERDUE');
+  const dueSoonDate = new Date(Date.now() + 10 * 86_400_000).toISOString().slice(0, 10);
   const renewal = await serviceA.createRenewal(ownerA, 'tok_a', {
     title: 'FSSAI Licence Check',
-    expiryDate: '2026-12-29',
+    expiryDate: dueSoonDate,
     reminderDaysBefore: 30,
   });
   assert.equal(renewal.status, 'DUE_SOON');
@@ -1109,7 +1110,9 @@ function makeLargePdf(targetBytes) {
 test('Phase 11 Remediation (Defect 1 & 7): vercel.json excludes /api/* from SPA rewrite, keeps /api-docs, and unauthenticated compliance API returns JSON 401', async () => {
   const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   const firebaseJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'firebase.json'), 'utf8'));
-  const complianceRewrite = vercelJson.rewrites.find((r) => r.destination === '/api/compliance');
+  const complianceRewrite = vercelJson.rewrites.find(
+    (r) => r.source === '/api/compliance/(.*)' && r.destination === '/api/compliance?complianceRoute=$1',
+  );
   const spaRewrite = vercelJson.rewrites.find((r) => r.destination === '/index.html');
   assert.ok(complianceRewrite, 'vercel.json must define an explicit /api/compliance rewrite');
   assert.ok(spaRewrite, 'vercel.json must define the SPA fallback rewrite');
@@ -2462,8 +2465,8 @@ test('Phase 11 Production API Routing Remediation: /api/compliance.ts entrypoint
   // 2. Verify vercel.json rewrite precedence and SPA fallback non-interception
   const vercelJson = JSON.parse(fs.readFileSync(path.join(ROOT, 'vercel.json'), 'utf8'));
   assert.deepEqual(vercelJson.rewrites[0], {
-    source: '/api/compliance/:complianceRoute+',
-    destination: '/api/compliance',
+    source: '/api/compliance/(.*)',
+    destination: '/api/compliance?complianceRoute=$1',
   });
   const spaRule = vercelJson.rewrites[1];
   assert.equal(spaRule.destination, '/index.html');
@@ -3344,6 +3347,479 @@ test('Phase 11 Completion (3K, 3L, 3M, 3N): regulatory change relevance & review
   );
   assert.match(vaultPanelSrc, /External Binary Storage Transfer \(Backblaze B2\) Deferred/);
 });
+
+test('Phase 11 Production API Error Remediation: Vercel rewrite forwarding, trailing slashes, 405 Method Not Allowed, malformed payloads, pre-parsed req.body, and Firestore error surfacing', async () => {
+  const { ComplianceError } = await import('../server/compliance/dist/index.js');
+  const makeTestVerifyCaller = () => async (authHeader) => {
+    if (!authHeader || !authHeader.startsWith('Bearer valid-')) {
+      throw new ComplianceError({ code: 'UNAUTHENTICATED', message: 'Valid Firebase ID token required.' }, 401);
+    }
+    const token = authHeader.slice('Bearer '.length);
+    if (token === 'valid-unverified') {
+      throw new ComplianceError({ code: 'EMAIL_NOT_VERIFIED', message: 'Verified email required.' }, 403);
+    }
+    return {
+      caller: {
+        uid: token === 'valid-bob' ? 'uid_bob' : 'uid_alice',
+        email: token === 'valid-bob' ? 'bob@example.com' : 'alice@example.com',
+        emailVerified: true,
+        projectId: 'gen-lang-client-0356651259',
+        authTime: 1,
+        issuedAt: 1,
+        expiresAt: 9999999999,
+      },
+      idToken: token,
+    };
+  };
+  const { fetcher } = createFakeFirestoreFetch();
+  const repo = new FirestoreRestComplianceRepository({ fetcher });
+  const service = new ComplianceService({ store: repo });
+  const handler = createComplianceApiHandler({
+    service,
+    verifyCaller: makeTestVerifyCaller(),
+  });
+
+  // A. Verify resolveComplianceRoutePath across direct paths, trailing slashes, double slashes,
+  //    Vercel ?complianceRoute=$1, x-now-route-matches, and x-vercel-original-path
+  const routeCases = [
+    { req: { url: '/api/compliance/summary', headers: {} }, expected: 'summary' },
+    { req: { url: '/api/compliance/summary/', headers: {} }, expected: 'summary' },
+    { req: { url: '/api/compliance/profiles//p_1/versions/', headers: {} }, expected: 'profiles/p_1/versions' },
+    { req: { url: '/api/compliance?complianceRoute=summary%2F', headers: {} }, expected: 'summary' },
+    {
+      req: { url: '/api/compliance?complianceRoute=regulatory-changes%2Fassessed&countryCode=IN', headers: {} },
+      expected: 'regulatory-changes/assessed',
+    },
+    {
+      req: {
+        url: '/api/compliance?countryCode=IN',
+        headers: { 'x-now-route-matches': 'complianceRoute=regulatory-changes%2Fassessed' },
+      },
+      expected: 'regulatory-changes/assessed',
+    },
+    {
+      req: {
+        url: '/api/compliance',
+        headers: { 'x-now-route-matches': '1=profiles%2Fp_1%2Fassess' },
+      },
+      expected: 'profiles/p_1/assess',
+    },
+    {
+      req: {
+        url: '/api/compliance',
+        headers: { 'x-vercel-original-path': '/api/compliance/referrals/directory/' },
+      },
+      expected: 'referrals/directory',
+    },
+  ];
+  for (const tc of routeCases) {
+    const parsed = new URL(tc.req.url, 'https://vepari-ai.vercel.app');
+    assert.equal(resolveComplianceRoutePath(tc.req, parsed), tc.expected);
+  }
+
+  // A2. Every core GET endpoint succeeds with HTTP 200 JSON under BOTH direct path and Vercel ?complianceRoute=$1 (including trailing slash)
+  const getEndpoints = [
+    'summary',
+    'cross-pillar',
+    'jurisdictions',
+    'requirements',
+    'portals',
+    'document-catalog',
+    'regulatory-changes',
+    'regulatory-changes/assessed',
+    'profiles',
+    'checklists',
+    'documents',
+    'renewals',
+    'filings',
+    'deadlines',
+    'notifications',
+    'referrals/directory',
+    'referrals',
+    'storage/status',
+    'storage/reconciliation',
+  ];
+  const getHeader = (res, name) => {
+    const target = name.toLowerCase();
+    for (const [k, v] of Object.entries(res.headers ?? {})) {
+      if (k.toLowerCase() === target) return String(v);
+    }
+    return '';
+  };
+
+  for (const ep of getEndpoints) {
+    for (const url of [
+      `/api/compliance/${ep}`,
+      `/api/compliance/${ep}/`,
+      `/api/compliance?complianceRoute=${encodeURIComponent(ep)}`,
+      `/api/compliance?complianceRoute=${encodeURIComponent(`${ep}/`)}`,
+    ]) {
+      const res = makeRes();
+      await handler(
+        makeReq({ method: 'GET', url, headers: { authorization: 'Bearer valid-alice' } }),
+        res,
+      );
+      assert.equal(res.statusCode, 200, `Expected HTTP 200 for ${url}, got ${res.statusCode}: ${res.body}`);
+      assert.match(getHeader(res, 'content-type'), /application\/json/i);
+      const parsed = JSON.parse(res.body);
+      assert.ok('data' in parsed && parsed.data !== undefined, `Expected { data } envelope for ${url}`);
+    }
+  }
+
+  // Calendar .ics export succeeds via both direct path and Vercel rewrite
+  for (const url of ['/api/compliance/calendar.ics', '/api/compliance?complianceRoute=calendar.ics']) {
+    const res = makeRes();
+    await handler(
+      makeReq({ method: 'GET', url, headers: { authorization: 'Bearer valid-alice' } }),
+      res,
+    );
+    assert.equal(res.statusCode, 200);
+    assert.match(getHeader(res, 'content-type'), /text\/calendar/i);
+    assert.ok(res.body.includes('BEGIN:VCALENDAR'));
+  }
+
+  // OPTIONS preflight from same origin returns 204 No Content with empty body; untrusted origin returns 403
+  const optRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'OPTIONS',
+      url: '/api/compliance/summary',
+      headers: { host: 'vepari-ai.vercel.app', origin: 'https://vepari-ai.vercel.app' },
+    }),
+    optRes,
+  );
+  assert.equal(optRes.statusCode, 204);
+  assert.equal(optRes.body, '');
+
+  const badOptRes = makeRes();
+  await handler(
+    makeReq({
+      method: 'OPTIONS',
+      url: '/api/compliance/summary',
+      headers: { host: 'vepari-ai.vercel.app', origin: 'https://untrusted.example' },
+    }),
+    badOptRes,
+  );
+  assert.equal(badOptRes.statusCode, 403);
+  assert.equal(JSON.parse(badOptRes.body).error.code, 'ORIGIN_FORBIDDEN');
+
+  // D. Missing / unknown endpoints return JSON 404 NOT_FOUND (never HTML, never 200)
+  for (const badUrl of [
+    '/api/compliance',
+    '/api/compliance/',
+    '/api/compliance/non-existent-endpoint',
+    '/api/compliance?complianceRoute=does-not-exist',
+  ]) {
+    const res = makeRes();
+    await handler(
+      makeReq({ method: 'GET', url: badUrl, headers: { authorization: 'Bearer valid-alice' } }),
+      res,
+    );
+    assert.equal(res.statusCode, 404, `Expected 404 for ${badUrl}`);
+    assert.match(getHeader(res, 'content-type'), /application\/json/i);
+    const body = JSON.parse(res.body);
+    assert.equal(body.error.code, 'NOT_FOUND');
+  }
+
+  // E. Valid registered endpoints called with unsupported HTTP method return JSON 405 METHOD_NOT_ALLOWED + Allow header
+  const wrongMethodCases = [
+    { method: 'POST', url: '/api/compliance/summary', allow: /GET/ },
+    { method: 'GET', url: '/api/compliance/ai-assist', allow: /POST/ },
+    { method: 'DELETE', url: '/api/compliance/profiles', allow: /GET, POST/ },
+    { method: 'PUT', url: '/api/compliance/calendar.ics', allow: /GET/ },
+  ];
+  for (const tc of wrongMethodCases) {
+    const res = makeRes();
+    await handler(
+      makeReq({ method: tc.method, url: tc.url, headers: { authorization: 'Bearer valid-alice' } }),
+      res,
+    );
+    assert.equal(res.statusCode, 405, `Expected 405 for ${tc.method} ${tc.url}, got ${res.statusCode}`);
+    assert.match(getHeader(res, 'content-type'), /application\/json/i);
+    assert.match(getHeader(res, 'allow'), tc.allow);
+    const body = JSON.parse(res.body);
+    assert.equal(body.error.code, 'METHOD_NOT_ALLOWED');
+  }
+
+  // G1. Malformed JSON payload returns 400 VALIDATION_ERROR
+  const badJsonReq = Readable.from([Buffer.from('{ invalid json', 'utf8')]);
+  badJsonReq.method = 'POST';
+  badJsonReq.url = '/api/compliance/ai-assist';
+  badJsonReq.headers = {
+    authorization: 'Bearer valid-alice',
+    'content-type': 'application/json',
+  };
+  const badJsonRes = makeRes();
+  await handler(badJsonReq, badJsonRes);
+  assert.equal(badJsonRes.statusCode, 400);
+  assert.equal(JSON.parse(badJsonRes.body).error.code, 'VALIDATION_ERROR');
+
+  // G2. Pre-parsed req.body (Vercel Node runtime where stream is already consumed) works cleanly
+  const preParsedReq = Readable.from([]);
+  preParsedReq.resume();
+  await new Promise((resolve) => preParsedReq.on('end', resolve));
+  preParsedReq.method = 'POST';
+  preParsedReq.url = '/api/compliance?complianceRoute=ai-assist';
+  preParsedReq.headers = {
+    authorization: 'Bearer valid-alice',
+    'content-type': 'application/json',
+  };
+  preParsedReq.body = { prompt: 'Summarize GST registration steps', countryCode: 'IN' };
+  const preParsedRes = makeRes();
+  await handler(preParsedReq, preParsedRes);
+  assert.equal(preParsedRes.statusCode, 200);
+  assert.ok(JSON.parse(preParsedRes.body).data.disclaimer);
+
+  // F. Auth failures remain clearly distinguishable from routing errors
+  const unauthRes = makeRes();
+  await handler(makeReq({ method: 'GET', url: '/api/compliance/summary' }), unauthRes);
+  assert.equal(unauthRes.statusCode, 401);
+  assert.equal(JSON.parse(unauthRes.body).error.code, 'UNAUTHENTICATED');
+
+  const unverifiedRes = makeRes();
+  await handler(
+    makeReq({ method: 'GET', url: '/api/compliance/summary', headers: { authorization: 'Bearer valid-unverified' } }),
+    unverifiedRes,
+  );
+  assert.equal(unverifiedRes.statusCode, 403);
+  assert.equal(JSON.parse(unverifiedRes.body).error.code, 'EMAIL_NOT_VERIFIED');
+
+  // H. Firestore failure surfaces structured JSON error (502 STORE_ERROR / 403 FORBIDDEN)
+  const failingStoreHandler = createComplianceApiHandler({
+    service: new ComplianceService({
+      store: new FirestoreRestComplianceRepository({
+        fetcher: async () => ({
+          ok: false,
+          status: 503,
+          text: async () => 'Firestore temporarily unavailable',
+        }),
+      }),
+    }),
+    verifyCaller: makeTestVerifyCaller(),
+  });
+  const fsErrRes = makeRes();
+  await failingStoreHandler(
+    makeReq({ method: 'GET', url: '/api/compliance/profiles', headers: { authorization: 'Bearer valid-alice' } }),
+    fsErrRes,
+  );
+  assert.equal(fsErrRes.statusCode, 502);
+  assert.equal(JSON.parse(fsErrRes.body).error.code, 'STORE_ERROR');
+
+  const deniedStoreHandler = createComplianceApiHandler({
+    service: new ComplianceService({
+      store: new FirestoreRestComplianceRepository({
+        fetcher: async () => ({
+          ok: false,
+          status: 403,
+          text: async () =>
+            JSON.stringify({
+              error: {
+                code: 403,
+                status: 'PERMISSION_DENIED',
+                message: 'Missing or insufficient permissions.',
+              },
+            }),
+        }),
+      }),
+    }),
+    verifyCaller: makeTestVerifyCaller(),
+  });
+  const fsDeniedRes = makeRes();
+  await deniedStoreHandler(
+    makeReq({ method: 'GET', url: '/api/compliance/profiles', headers: { authorization: 'Bearer valid-alice' } }),
+    fsDeniedRes,
+  );
+  assert.equal(fsDeniedRes.statusCode, 403);
+  assert.equal(JSON.parse(fsDeniedRes.body).error.code, 'FORBIDDEN');
+});
+
+test('Phase 11 Frontend Compliance Response Parser: eliminates false HTTP 200 errors, classifies HTML/404/405/401/empty/malformed responses, and normalizes paths', async () => {
+  const {
+    ComplianceApiError,
+    normalizeComplianceClientPath,
+    parseComplianceApiResponse,
+    requireCompliancePathId,
+  } = await import('../apps/web/src/services/compliance/complianceResponseParser.ts');
+
+  const makeMockRes = (status, body, contentType = 'application/json; charset=utf-8') => ({
+    ok: status >= 200 && status < 300,
+    status,
+    headers: new Headers(contentType ? { 'content-type': contentType } : {}),
+    text: async () => body,
+  });
+
+  // B. Valid HTTP 200 JSON responses (including empty array, null, false, summary object) MUST succeed
+  assert.deepEqual(
+    await parseComplianceApiResponse(makeMockRes(200, JSON.stringify({ data: [] })), '/api/compliance/profiles'),
+    [],
+  );
+  assert.deepEqual(
+    await parseComplianceApiResponse(
+      makeMockRes(200, JSON.stringify({ data: { profilesCount: 0 } })),
+      '/api/compliance/summary',
+    ),
+    { profilesCount: 0 },
+  );
+  assert.equal(
+    await parseComplianceApiResponse(makeMockRes(200, JSON.stringify({ data: false })), '/api/compliance/check'),
+    false,
+  );
+  assert.equal(
+    await parseComplianceApiResponse(makeMockRes(200, JSON.stringify({ data: null })), '/api/compliance/check'),
+    null,
+  );
+
+  // C. Unexpected HTML responses (HTTP 200 SPA fallback & HTTP 404 HTML) are classified as HTML_RESPONSE — never "Compliance API request failed (200)"
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(200, '<!doctype html><html><body>VEPARI AI</body></html>', 'text/html; charset=utf-8'),
+        '/api/compliance/summary',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'HTML_RESPONSE');
+      assert.equal(err.code, 'UNEXPECTED_HTML_RESPONSE');
+      assert.equal(err.status, 200);
+      assert.doesNotMatch(err.message, /Compliance API request failed \(200\)/);
+      assert.match(err.message, /HTML page instead of JSON/i);
+      return true;
+    },
+  );
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(404, '<!doctype html><html><body>404 Route Unavailable</body></html>', 'text/html'),
+        '/api/compliance/missing',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'HTML_RESPONSE');
+      assert.equal(err.status, 404);
+      return true;
+    },
+  );
+
+  // D. 404 responses (both JSON and Vercel plain-text NOT_FOUND) are classified as NOT_FOUND with endpoint context
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(404, 'The page could not be found\n\nNOT_FOUND', 'text/plain; charset=utf-8'),
+        '/api/compliance/summary',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'NOT_FOUND');
+      assert.equal(err.status, 404);
+      assert.doesNotMatch(err.message, /Compliance API request failed \(404\)/);
+      assert.match(err.message, /\/api\/compliance\/summary/);
+      return true;
+    },
+  );
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(404, JSON.stringify({ error: { code: 'NOT_FOUND', message: 'Compliance profile not found.' } })),
+        '/api/compliance/profiles/missing',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'NOT_FOUND');
+      assert.equal(err.message, 'Compliance profile not found.');
+      return true;
+    },
+  );
+
+  // E. 405 Method Not Allowed
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(405, JSON.stringify({ error: { code: 'METHOD_NOT_ALLOWED', message: 'Method POST is not allowed on /api/compliance/summary.' } })),
+        '/api/compliance/summary',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'METHOD_NOT_ALLOWED');
+      assert.equal(err.status, 405);
+      return true;
+    },
+  );
+
+  // F. 401 & 403 Auth errors remain clearly classified as AUTH
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(401, JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Missing or invalid Bearer Firebase ID token.' } })),
+        '/api/compliance/summary',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'AUTH');
+      assert.equal(err.code, 'UNAUTHENTICATED');
+      return true;
+    },
+  );
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(403, JSON.stringify({ error: { code: 'EMAIL_NOT_VERIFIED', message: 'Verified email required.' } })),
+        '/api/compliance/summary',
+      ),
+    (err) => {
+      assert.ok(err instanceof ComplianceApiError);
+      assert.equal(err.kind, 'AUTH');
+      assert.equal(err.code, 'EMAIL_NOT_VERIFIED');
+      return true;
+    },
+  );
+
+  // G. Empty body, application error inside HTTP 200, missing data key, unexpected Content-Type, path normalization
+  await assert.rejects(
+    () => parseComplianceApiResponse(makeMockRes(200, '', 'application/json'), '/api/compliance/summary'),
+    (err) => err instanceof ComplianceApiError && err.kind === 'EMPTY_RESPONSE',
+  );
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(200, JSON.stringify({ error: { code: 'STORE_ERROR', message: 'Backend issue.' } })),
+        '/api/compliance/summary',
+      ),
+    (err) => err instanceof ComplianceApiError && err.kind === 'APPLICATION_ERROR' && err.message === 'Backend issue.',
+  );
+  await assert.rejects(
+    () => parseComplianceApiResponse(makeMockRes(200, JSON.stringify({ ok: true })), '/api/compliance/summary'),
+    (err) => err instanceof ComplianceApiError && err.kind === 'INVALID_JSON' && err.code === 'INVALID_ENVELOPE',
+  );
+  await assert.rejects(
+    () =>
+      parseComplianceApiResponse(
+        makeMockRes(200, JSON.stringify({ data: [] }), 'text/plain; charset=utf-8'),
+        '/api/compliance/summary',
+      ),
+    (err) => err instanceof ComplianceApiError && err.kind === 'INVALID_JSON' && err.code === 'UNEXPECTED_CONTENT_TYPE',
+  );
+
+  assert.equal(normalizeComplianceClientPath('/summary/'), 'summary');
+  assert.equal(normalizeComplianceClientPath('//profiles//p_1/versions/?foo=bar'), 'profiles/p_1/versions?foo=bar');
+  assert.equal(requireCompliancePathId(' prof_1 ', 'profileId'), 'prof_1');
+  assert.throws(
+    () => requireCompliancePathId('   ', 'profileId'),
+    (err) => err instanceof ComplianceApiError && err.code === 'VALIDATION_ERROR',
+  );
+
+  // I. Verify ComplianceDashboardWorkspace uses Promise.allSettled with deduplicated errors and no reload loop
+  const workspaceSrc = fs.readFileSync(
+    path.join(ROOT, 'apps/web/src/components/compliance/ComplianceDashboardWorkspace.tsx'),
+    'utf8',
+  );
+  assert.match(workspaceSrc, /Promise\.allSettled/);
+  assert.match(workspaceSrc, /changesProfileIdRef/);
+  assert.doesNotMatch(
+    workspaceSrc,
+    /useCallback\([\s\S]*?\}, \[countryFilter, emailVerified, selectedChecklistId, changesProfileId\]\)/,
+  );
+});
+
 
 
 

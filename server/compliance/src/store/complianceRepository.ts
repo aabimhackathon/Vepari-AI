@@ -122,10 +122,23 @@ function stripInternalId<T>(doc: T | null): T | null {
 function mapStoreError(err: unknown, fallbackMessage: string): never {
   if (err instanceof ComplianceError) throw err;
   const message = err instanceof Error ? err.message : fallbackMessage;
-  if (/PERMISSION_DENIED|403/i.test(message)) {
+  const errObj = typeof err === 'object' && err !== null ? (err as Record<string, unknown>) : null;
+  const status =
+    typeof errObj?.httpStatus === 'number'
+      ? errObj.httpStatus
+      : typeof errObj?.status === 'number'
+        ? errObj.status
+        : undefined;
+  if (status === 401 || /UNAUTHENTICATED|\b401\b/i.test(message)) {
+    throw new ComplianceError(
+      { code: 'UNAUTHENTICATED', message: 'Authentication token was rejected by the database.' },
+      401,
+    );
+  }
+  if (status === 403 || /PERMISSION_DENIED|insufficient permissions|security rules|\b403\b/i.test(message)) {
     throw new ComplianceError({ code: 'FORBIDDEN', message: 'Access denied by database security rules.' }, 403);
   }
-  if (/ALREADY_EXISTS|409/i.test(message)) {
+  if (status === 409 || /ALREADY_EXISTS|conflict|\b409\b/i.test(message)) {
     throw new ComplianceError({ code: 'CONFLICT', message: 'Compliance record already exists.' }, 409);
   }
   throw new ComplianceError({ code: 'STORE_ERROR', message: fallbackMessage }, 502);

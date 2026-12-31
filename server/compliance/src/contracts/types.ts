@@ -192,6 +192,7 @@ export interface ComplianceErrorPayload {
     | 'EMAIL_NOT_VERIFIED'
     | 'FORBIDDEN'
     | 'NOT_FOUND'
+    | 'METHOD_NOT_ALLOWED'
     | 'VALIDATION_ERROR'
     | 'CONFLICT'
     | 'RATE_LIMITED'

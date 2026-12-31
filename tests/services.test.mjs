@@ -1326,8 +1326,8 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
   // Compliance API rewrite must precede SPA fallback rewrite so /api/compliance/* hits /api/compliance.ts
   assert.equal(vercelJson.rewrites.length, 2);
   assert.deepEqual(vercelJson.rewrites[0], {
-    source: '/api/compliance/:complianceRoute+',
-    destination: '/api/compliance',
+    source: '/api/compliance/(.*)',
+    destination: '/api/compliance?complianceRoute=$1',
   });
   const spaRule = vercelJson.rewrites[1];
   assert.equal(spaRule.destination, '/index.html');
@@ -1340,6 +1340,7 @@ test('Stage 22B: vercel.json matches monorepo build, SPA asset-safe rewrites, re
     '/api/',
     '/api/compliance/storage/status',
     '/api/compliance/summary',
+    '/api/compliance/summary/',
     '/api/market/overview',
     '/api/intelligence/overview',
     '/api/monitoring/overview',

@@ -10,7 +10,18 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   publicDir: path.resolve(__dirname, '../../public'),
   optimizeDeps: {
-    include: ['react', 'react-dom', 'react-dom/client', 'react-router-dom', 'lucide-react'],
+    include: [
+      'react',
+      'react-dom',
+      'react-dom/client',
+      'react-router-dom',
+      'lucide-react',
+      'firebase/app',
+      'firebase/auth',
+      'firebase/firestore',
+      'firebase/app-check',
+      'firebase/performance',
+    ],
   },
   resolve: {
     dedupe: ['react', 'react-dom', 'react-router-dom'],

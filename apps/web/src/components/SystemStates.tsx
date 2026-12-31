@@ -43,18 +43,28 @@ interface BoundaryProps {
 
 interface BoundaryState {
   readonly hasError: boolean;
+  readonly isChunkError: boolean;
 }
 
 export class SiteErrorBoundary extends Component<BoundaryProps, BoundaryState> {
-  public state: BoundaryState = { hasError: false };
+  public state: BoundaryState = { hasError: false, isChunkError: false };
 
-  public static getDerivedStateFromError(): BoundaryState {
-    return { hasError: true };
+  public static getDerivedStateFromError(error: Error): BoundaryState {
+    const msg = error?.message?.toLowerCase() ?? '';
+    const isChunkError =
+      msg.includes('failed to fetch dynamically imported module') ||
+      msg.includes('importing a module script failed') ||
+      msg.includes('loading chunk');
+    return { hasError: true, isChunkError };
   }
 
   public componentDidCatch(_error: Error, _info: ErrorInfo): void {
     // Error handled gracefully in fallback UI without exposing internal stack traces.
   }
+
+  private handleReset = (): void => {
+    this.setState({ hasError: false, isChunkError: false });
+  };
 
   public render() {
     if (this.state.hasError) {
@@ -63,15 +73,28 @@ export class SiteErrorBoundary extends Component<BoundaryProps, BoundaryState> {
           <p className="text-xs font-semibold tracking-wider text-[#9E4C3C] dark:text-[#E28A79]">
             Page unavailable
           </p>
-          <h1 className="text-3xl font-semibold">We encountered an unexpected display error.</h1>
+          <h1 className="text-3xl font-semibold">
+            {this.state.isChunkError
+              ? 'This page module could not be loaded.'
+              : 'We encountered an unexpected display error.'}
+          </h1>
           <p className="text-[15px] leading-relaxed text-[#3B2F2A]/80 dark:text-[#F2E8D6]/80">
-            This public page could not be rendered cleanly. Reload the browser window or return to the homepage to continue exploring VEPARI AI.
+            {this.state.isChunkError
+              ? 'A page resource was temporarily unavailable or updated in the background. Try again or reload the window to fetch the latest version.'
+              : 'This page could not be rendered cleanly. Reload the browser window or return to the homepage to continue exploring VEPARI AI.'}
           </p>
           <div className="flex flex-wrap gap-3 pt-2">
             <button
               type="button"
-              onClick={() => window.location.reload()}
+              onClick={this.handleReset}
               className="inline-flex items-center justify-center rounded-[4px] bg-[#3B2F2A] dark:bg-[#C8A96B] px-5 py-2.5 text-sm font-semibold text-[#FAF7F2] dark:text-[#1F1815] hover:opacity-90 transition-opacity cursor-pointer"
+            >
+              Try again
+            </button>
+            <button
+              type="button"
+              onClick={() => window.location.reload()}
+              className="inline-flex items-center justify-center rounded-[4px] border border-[#3B2F2A]/30 dark:border-[#F2E8D6]/30 px-5 py-2.5 text-sm font-semibold text-[#3B2F2A] dark:text-[#F2E8D6] hover:border-[#7D622D] dark:hover:border-[#C8A96B] transition-colors cursor-pointer"
             >
               Reload page
             </button>

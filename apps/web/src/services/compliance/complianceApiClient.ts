@@ -1,4 +1,20 @@
 import { getFirebaseAuth } from '../../lib/firebase/index.ts';
+import {
+  ComplianceApiError,
+  looksLikeHtmlResponse,
+  normalizeComplianceClientPath,
+  parseComplianceApiResponse,
+  requireCompliancePathId,
+  type ComplianceApiErrorKind,
+} from './complianceResponseParser.ts';
+
+export {
+  ComplianceApiError,
+  normalizeComplianceClientPath,
+  parseComplianceApiResponse,
+  requireCompliancePathId,
+  type ComplianceApiErrorKind,
+};
 
 export interface ComplianceSummaryDto {
   readonly profilesCount: number;
@@ -570,10 +586,19 @@ export interface ComplianceAiAssistDto {
   }[];
 }
 
+const requirePathId = requireCompliancePathId;
+const looksLikeHtml = looksLikeHtmlResponse;
+
 async function getIdTokenOrThrow(): Promise<string> {
   const user = getFirebaseAuth()?.currentUser;
   if (!user) {
-    throw new Error('Please sign in with a verified account to access Compliance Intelligence.');
+    throw new ComplianceApiError({
+      message: 'Please sign in with a verified account to access Compliance Intelligence.',
+      status: 401,
+      code: 'UNAUTHENTICATED',
+      endpoint: '/api/compliance',
+      kind: 'AUTH',
+    });
   }
   return user.getIdToken();
 }
@@ -583,24 +608,33 @@ async function requestJson<T>(
   options?: { readonly method?: string; readonly body?: unknown },
 ): Promise<T> {
   const token = await getIdTokenOrThrow();
-  const res = await fetch(`/api/compliance/${path}`, {
-    method: options?.method ?? 'GET',
-    headers: {
-      Authorization: `Bearer ${token}`,
-      ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
-    },
-    ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
-  });
-
-  const payload = (await res.json().catch(() => null)) as {
-    readonly data?: T;
-    readonly error?: { readonly message?: string };
-  } | null;
-
-  if (!res.ok || !payload || payload.data === undefined) {
-    throw new Error(payload?.error?.message ?? `Compliance API request failed (${res.status}).`);
+  const normalizedPath = normalizeComplianceClientPath(path);
+  const endpoint = `/api/compliance/${normalizedPath}`;
+  let res: Response;
+  try {
+    res = await fetch(endpoint, {
+      method: options?.method ?? 'GET',
+      headers: {
+        Accept: 'application/json',
+        Authorization: `Bearer ${token}`,
+        ...(options?.body !== undefined ? { 'Content-Type': 'application/json' } : {}),
+      },
+      ...(options?.body !== undefined ? { body: JSON.stringify(options.body) } : {}),
+    });
+  } catch (err) {
+    throw new ComplianceApiError({
+      message:
+        err instanceof Error && err.message
+          ? `Network error contacting Compliance API (${endpoint}): ${err.message}`
+          : `Network error contacting Compliance API (${endpoint}).`,
+      status: 0,
+      code: 'NETWORK_ERROR',
+      endpoint,
+      kind: 'NETWORK',
+    });
   }
-  return payload.data;
+
+  return parseComplianceApiResponse<T>(res, endpoint);
 }
 
 export const complianceApiClient = {
@@ -642,7 +676,7 @@ export const complianceApiClient = {
   },
   saveRegulatoryChangeReview: (changeId: string, body: Record<string, unknown>) =>
     requestJson<ComplianceRegulatoryChangeReviewDto>(
-      `regulatory-changes/${encodeURIComponent(changeId)}/review`,
+      `regulatory-changes/${requirePathId(changeId, 'changeId')}/review`,
       { method: 'POST', body },
     ),
   listProfiles: () => requestJson<ComplianceProfileDto[]>('profiles'),
@@ -650,7 +684,7 @@ export const complianceApiClient = {
     requestJson<ComplianceProfileDto>('profiles', { method: 'POST', body }),
   listProfileVersions: (profileId: string) =>
     requestJson<ComplianceProfileVersionDto[]>(
-      `profiles/${encodeURIComponent(profileId)}/versions`,
+      `profiles/${requirePathId(profileId, 'profileId')}/versions`,
     ),
   runAssessment: (profileId: string) =>
     requestJson<{
@@ -658,7 +692,7 @@ export const complianceApiClient = {
       readonly matches: readonly ApplicabilityMatchDto[];
       readonly notApplicableMatches: readonly ApplicabilityMatchDto[];
       readonly missingInformation: readonly string[];
-    }>(`profiles/${encodeURIComponent(profileId)}/assess`, { method: 'POST' }),
+    }>(`profiles/${requirePathId(profileId, 'profileId')}/assess`, { method: 'POST' }),
   listAssessments: () => requestJson<ComplianceAssessmentDto[]>('assessments'),
   listChecklists: () => requestJson<ComplianceChecklistDto[]>('checklists'),
   createChecklist: (body: Record<string, unknown>) =>
@@ -667,25 +701,25 @@ export const complianceApiClient = {
       readonly items: readonly ComplianceChecklistItemDto[];
     }>('checklists', { method: 'POST', body }),
   updateChecklist: (checklistId: string, body: Record<string, unknown>) =>
-    requestJson<ComplianceChecklistDto>(`checklists/${encodeURIComponent(checklistId)}`, {
+    requestJson<ComplianceChecklistDto>(`checklists/${requirePathId(checklistId, 'checklistId')}`, {
       method: 'PATCH',
       body,
     }),
   listChecklistItems: (checklistId: string) =>
     requestJson<ComplianceChecklistItemDto[]>(
-      `checklists/${encodeURIComponent(checklistId)}/items`,
+      `checklists/${requirePathId(checklistId, 'checklistId')}/items`,
     ),
   addChecklistItem: (checklistId: string, body: Record<string, unknown>) =>
     requestJson<{
       readonly item: ComplianceChecklistItemDto;
       readonly checklist: ComplianceChecklistDto;
-    }>(`checklists/${encodeURIComponent(checklistId)}/items`, { method: 'POST', body }),
+    }>(`checklists/${requirePathId(checklistId, 'checklistId')}/items`, { method: 'POST', body }),
   updateChecklistItem: (checklistId: string, itemId: string, body: Record<string, unknown>) =>
     requestJson<{
       readonly item: ComplianceChecklistItemDto;
       readonly checklist: ComplianceChecklistDto;
     }>(
-      `checklists/${encodeURIComponent(checklistId)}/items/${encodeURIComponent(itemId)}`,
+      `checklists/${requirePathId(checklistId, 'checklistId')}/items/${requirePathId(itemId, 'itemId')}`,
       { method: 'PATCH', body },
     ),
   getStorageStatus: () => requestJson<ComplianceStorageStatusDto>('storage/status'),
@@ -693,7 +727,7 @@ export const complianceApiClient = {
   createDocument: (body: Record<string, unknown>) =>
     requestJson<ComplianceDocumentDto>('documents', { method: 'POST', body }),
   updateDocument: (docId: string, body: Record<string, unknown>) =>
-    requestJson<ComplianceDocumentDto>(`documents/${encodeURIComponent(docId)}`, {
+    requestJson<ComplianceDocumentDto>(`documents/${requirePathId(docId, 'docId')}`, {
       method: 'PATCH',
       body,
     }),
@@ -701,7 +735,7 @@ export const complianceApiClient = {
     requestJson<ComplianceUploadAuthorizationDto>('documents/upload-sessions', { method: 'POST', body }),
   initVersionUploadSession: (docId: string, body: Record<string, unknown>) =>
     requestJson<ComplianceUploadAuthorizationDto>(
-      `documents/${encodeURIComponent(docId)}/version-sessions`,
+      `documents/${requirePathId(docId, 'docId')}/version-sessions`,
       { method: 'POST', body },
     ),
   finalizeUploadSession: (sessionId: string, uploadToken: string) =>
@@ -709,13 +743,13 @@ export const complianceApiClient = {
       readonly document: ComplianceDocumentDto;
       readonly version: ComplianceDocumentVersionDto;
       readonly idempotent: boolean;
-    }>(`documents/upload-sessions/${encodeURIComponent(sessionId)}/finalize`, {
+    }>(`documents/upload-sessions/${requirePathId(sessionId, 'sessionId')}/finalize`, {
       method: 'POST',
       body: { uploadToken },
     }),
   abortUploadSession: (sessionId: string, reason?: string) =>
     requestJson<{ readonly aborted: boolean }>(
-      `documents/upload-sessions/${encodeURIComponent(sessionId)}/abort`,
+      `documents/upload-sessions/${requirePathId(sessionId, 'sessionId')}/abort`,
       { method: 'POST', body: reason ? { reason } : {} },
     ),
   async uploadDocumentDirect(
@@ -819,33 +853,33 @@ export const complianceApiClient = {
     requestJson<{
       readonly document: ComplianceDocumentDto;
       readonly version: ComplianceDocumentVersionDto;
-    }>(`documents/${encodeURIComponent(docId)}/versions`, { method: 'POST', body }),
+    }>(`documents/${requirePathId(docId, 'docId')}/versions`, { method: 'POST', body }),
   listDocumentVersions: (docId: string) =>
     requestJson<ComplianceDocumentVersionDto[]>(
-      `documents/${encodeURIComponent(docId)}/versions`,
+      `documents/${requirePathId(docId, 'docId')}/versions`,
     ),
   listDocumentAccessLogs: (docId: string) =>
     requestJson<ComplianceDocumentAccessLogDto[]>(
-      `documents/${encodeURIComponent(docId)}/access-logs`,
+      `documents/${requirePathId(docId, 'docId')}/access-logs`,
     ),
   shareDocument: (docId: string, recipientUid: string) =>
-    requestJson<ComplianceDocumentDto>(`documents/${encodeURIComponent(docId)}/share`, {
+    requestJson<ComplianceDocumentDto>(`documents/${requirePathId(docId, 'docId')}/share`, {
       method: 'POST',
       body: { recipientUid },
     }),
   revokeDocumentShare: (docId: string, recipientUid: string) =>
     requestJson<ComplianceDocumentDto>(
-      `documents/${encodeURIComponent(docId)}/share/${encodeURIComponent(recipientUid)}`,
+      `documents/${requirePathId(docId, 'docId')}/share/${requirePathId(recipientUid, 'recipientUid')}`,
       { method: 'DELETE' },
     ),
   archiveDocument: (docId: string, reason: string, retentionUntil?: string) =>
-    requestJson<ComplianceDocumentDto>(`documents/${encodeURIComponent(docId)}/archive`, {
+    requestJson<ComplianceDocumentDto>(`documents/${requirePathId(docId, 'docId')}/archive`, {
       method: 'POST',
       body: { reason, ...(retentionUntil ? { retentionUntil } : {}) },
     }),
   issueDownloadTicket: (docId: string, action: 'download' | 'preview', versionNumber?: number) =>
     requestJson<ComplianceDownloadTicketDto>(
-      `documents/${encodeURIComponent(docId)}/download-ticket`,
+      `documents/${requirePathId(docId, 'docId')}/download-ticket`,
       { method: 'POST', body: { action, ...(versionNumber ? { versionNumber } : {}) } },
     ),
   async fetchDocumentBlob(
@@ -905,14 +939,14 @@ export const complianceApiClient = {
     return { blob, contentType, fileName };
   },
   deleteDocument: (docId: string) =>
-    requestJson<{ readonly deleted: boolean }>(`documents/${encodeURIComponent(docId)}`, {
+    requestJson<{ readonly deleted: boolean }>(`documents/${requirePathId(docId, 'docId')}`, {
       method: 'DELETE',
     }),
   listRenewals: () => requestJson<ComplianceRenewalDto[]>('renewals'),
   createRenewal: (body: Record<string, unknown>) =>
     requestJson<ComplianceRenewalDto>('renewals', { method: 'POST', body }),
   updateRenewal: (renewalId: string, body: Record<string, unknown>) =>
-    requestJson<ComplianceRenewalDto>(`renewals/${encodeURIComponent(renewalId)}`, {
+    requestJson<ComplianceRenewalDto>(`renewals/${requirePathId(renewalId, 'renewalId')}`, {
       method: 'PATCH',
       body,
     }),
@@ -920,7 +954,7 @@ export const complianceApiClient = {
   createFiling: (body: Record<string, unknown>) =>
     requestJson<ComplianceFilingDto>('filings', { method: 'POST', body }),
   updateFiling: (filingId: string, body: Record<string, unknown>) =>
-    requestJson<ComplianceFilingDto>(`filings/${encodeURIComponent(filingId)}`, {
+    requestJson<ComplianceFilingDto>(`filings/${requirePathId(filingId, 'filingId')}`, {
       method: 'PATCH',
       body,
     }),
@@ -928,13 +962,13 @@ export const complianceApiClient = {
   createDeadline: (body: Record<string, unknown>) =>
     requestJson<ComplianceDeadlineDto>('deadlines', { method: 'POST', body }),
   updateDeadline: (deadlineId: string, body: Record<string, unknown>) =>
-    requestJson<ComplianceDeadlineDto>(`deadlines/${encodeURIComponent(deadlineId)}`, {
+    requestJson<ComplianceDeadlineDto>(`deadlines/${requirePathId(deadlineId, 'deadlineId')}`, {
       method: 'PATCH',
       body,
     }),
   listNotifications: () => requestJson<ComplianceInAppNotificationDto[]>('notifications'),
   updateNotification: (notificationId: string, body: { readonly read?: boolean; readonly dismissed?: boolean }) =>
-    requestJson<ComplianceInAppNotificationDto>(`notifications/${encodeURIComponent(notificationId)}`, {
+    requestJson<ComplianceInAppNotificationDto>(`notifications/${requirePathId(notificationId, 'notificationId')}`, {
       method: 'PATCH',
       body,
     }),
@@ -943,7 +977,7 @@ export const complianceApiClient = {
   createReferral: (body: Record<string, unknown>) =>
     requestJson<ComplianceReferralDto>('referrals', { method: 'POST', body }),
   updateReferral: (referralId: string, body: Record<string, unknown>) =>
-    requestJson<ComplianceReferralDto>(`referrals/${encodeURIComponent(referralId)}`, {
+    requestJson<ComplianceReferralDto>(`referrals/${requirePathId(referralId, 'referralId')}`, {
       method: 'PATCH',
       body,
     }),
@@ -951,13 +985,41 @@ export const complianceApiClient = {
     requestJson<ComplianceAiAssistDto>('ai-assist', { method: 'POST', body }),
   async downloadCalendarIcs(): Promise<void> {
     const token = await getIdTokenOrThrow();
-    const res = await fetch('/api/compliance/calendar.ics', {
-      headers: { Authorization: `Bearer ${token}` },
+    const endpoint = '/api/compliance/calendar.ics';
+    const res = await fetch(endpoint, {
+      headers: {
+        Accept: 'text/calendar, application/json',
+        Authorization: `Bearer ${token}`,
+      },
     });
+    const contentType = res.headers.get('content-type') ?? '';
+    const bodyText = await res.text();
     if (!res.ok) {
-      throw new Error(`Could not export compliance calendar (${res.status}).`);
+      let serverMsg: string | undefined;
+      try {
+        const parsed = JSON.parse(bodyText) as { readonly error?: { readonly message?: string } };
+        serverMsg = parsed.error?.message;
+      } catch {
+        // Not JSON
+      }
+      throw new ComplianceApiError({
+        message: serverMsg ?? `Could not export compliance calendar (${endpoint}, HTTP ${res.status}).`,
+        status: res.status,
+        code: res.status === 401 || res.status === 403 ? 'AUTH_ERROR' : 'EXPORT_ERROR',
+        endpoint,
+        kind: res.status === 401 || res.status === 403 ? 'AUTH' : res.status === 404 ? 'NOT_FOUND' : 'HTTP_ERROR',
+      });
     }
-    const blob = await res.blob();
+    if (looksLikeHtml(contentType, bodyText) || !bodyText.includes('BEGIN:VCALENDAR')) {
+      throw new ComplianceApiError({
+        message: `Compliance calendar export (${endpoint}) returned unexpected content instead of an iCalendar (.ics) file.`,
+        status: res.status,
+        code: 'INVALID_ICS_RESPONSE',
+        endpoint,
+        kind: looksLikeHtml(contentType, bodyText) ? 'HTML_RESPONSE' : 'INVALID_JSON',
+      });
+    }
+    const blob = new Blob([bodyText], { type: 'text/calendar; charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;

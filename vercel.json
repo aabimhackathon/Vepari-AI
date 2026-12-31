@@ -6,8 +6,8 @@
   "outputDirectory": "apps/web/dist",
   "rewrites": [
     {
-      "source": "/api/compliance/:complianceRoute+",
-      "destination": "/api/compliance"
+      "source": "/api/compliance/(.*)",
+      "destination": "/api/compliance?complianceRoute=$1"
     },
     {
       "source": "/((?!api$|api/|assets/|robots\\.txt$|sitemap\\.xml$|site\\.webmanifest$|llms\\.txt$|favicon\\.ico$).*)",

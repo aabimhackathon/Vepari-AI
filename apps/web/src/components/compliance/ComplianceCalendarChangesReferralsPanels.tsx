@@ -250,7 +250,16 @@ export function ComplianceCalendarPanel({
           )}
           <button
             type="button"
-            onClick={() => void complianceApiClient.downloadCalendarIcs()}
+            onClick={() => {
+              void (async () => {
+                try {
+                  await complianceApiClient.downloadCalendarIcs();
+                  onNotice('Exported compliance calendar (.ics).');
+                } catch (err) {
+                  onError(err instanceof Error ? err.message : 'Could not export compliance calendar.');
+                }
+              })();
+            }}
             className="inline-flex items-center gap-1.5 rounded-[4px] border border-[#C8A96B]/55 px-3 py-1.5 text-xs font-medium cursor-pointer hover:bg-[#F2E8D6]/60 dark:hover:bg-[#3B221E]"
           >
             <Download className="h-3.5 w-3.5" /> Export .ics
